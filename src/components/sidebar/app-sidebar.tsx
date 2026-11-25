@@ -266,6 +266,8 @@ export function AppSidebar({ data: sidebarData, ...props }: React.ComponentProps
       items[eventsIndex] = {
         ...items[eventsIndex],
         items: [
+          // The row itself only opens the group, so its overview page is the first item.
+          { title: "Overview", url: "/dashboard" },
           {
             title: "All Scans",
             url: "/dashboard/scans/all",
@@ -281,6 +283,7 @@ export function AppSidebar({ data: sidebarData, ...props }: React.ComponentProps
       items[eventsIndex] = {
         ...items[eventsIndex],
         items: [
+          { title: "Overview", url: "/dashboard" },
           {
             title: "All Scans",
             url: "/dashboard/scans/all",
