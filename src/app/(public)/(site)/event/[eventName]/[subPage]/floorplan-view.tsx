@@ -93,6 +93,18 @@ export function FloorplanView({
   })
   const [flickerCompanyId, setFlickerCompanyId] = useState<string | null>(null)
   const [flickerState, setFlickerState] = useState(false)
+  // Phones: the booth picked last (search, map or list) stays highlighted until
+  // another one is picked, and the map glides to it once the popup closes.
+  // A search also scrolls the page to it. The desktop floorplan ignores this.
+  const [pinned, setPinned] = useState<{ booth: Booth; scrollPage: boolean } | null>(null)
+  const selectBooth = useCallback((booth: Booth) => {
+    setPopupBooth(booth)
+    if (booth.company) setPinned({ booth, scrollPage: false })
+  }, [])
+  const selectSearchedBooth = useCallback((booth: Booth) => {
+    setPopupBooth(booth)
+    if (booth.company) setPinned({ booth, scrollPage: true })
+  }, [])
 
   // The floorplan renders its own fixed header.
   useEffect(() => {
@@ -177,7 +189,7 @@ export function FloorplanView({
         booths={booths}
         triggerFlicker={triggerFlicker}
         eventName={eventName}
-        onBoothClick={setPopupBooth}
+        onBoothClick={selectSearchedBooth}
         companyNamesByCompanyId={companyNamesByCompanyId}
         matchedCompanyIdsFromMatching={matchedCompanyIdsFromMatching}
         showOnlyMyMatches={showOnlyMyMatches}
@@ -194,9 +206,11 @@ export function FloorplanView({
         booths={booths}
         eventSlug={eventSlug}
         selectedCategories={selectedCategories}
-        onBoothClick={setPopupBooth}
+        onBoothClick={selectBooth}
         flickerCompanyId={flickerCompanyId}
         flickerState={flickerState}
+        pinned={pinned}
+        popupOpen={!!popupBooth?.company}
         categories={categories}
         formCategoryGroups={formCategoryGroups}
         useFormCategories={useFormCategories}
@@ -239,6 +253,8 @@ function Floorplan({
   onBoothClick,
   flickerCompanyId,
   flickerState,
+  pinned,
+  popupOpen,
   categories,
   formCategoryGroups,
   useFormCategories,
@@ -263,6 +279,8 @@ function Floorplan({
   onBoothClick: (booth: Booth) => void
   flickerCompanyId: string | null
   flickerState: boolean
+  pinned: { booth: Booth; scrollPage: boolean } | null
+  popupOpen: boolean
   categories: Master[]
   formCategoryGroups: PublicFloorplan["formCategoryGroups"]
   useFormCategories: boolean
@@ -308,9 +326,14 @@ function Floorplan({
   const zoomStateRef = useRef({ zoom: 1, panX: 0, panY: 0 })
   const lastTouchDistanceRef = useRef<number | null>(null)
   const lastTouchCenterRef = useRef<{ x: number; y: number } | null>(null)
-  const isPanningRef = useRef(false)
   const lastPanPointRef = useRef<{ x: number; y: number } | null>(null)
+  const pendingTouchesRef = useRef<{ x: number; y: number }[]>([])
   const rafIdRef = useRef<number | null>(null)
+  const focusAnimRef = useRef<number | null>(null)
+  const focusedPinRef = useRef<typeof pinned>(null)
+
+  // Phones only: the company whose booth was picked last stays highlighted.
+  const pinnedCompanyId = isDesktop ? null : pinned?.booth.company?.id ?? null
 
   // Memoize booth overlay data to avoid recalculating on every render
   // isLikedHighlight takes precedence over isCategorySelected for coloring (yellow > blue)
@@ -335,7 +358,8 @@ function Floorplan({
                 )
               })()
         const isFlicker = flickerCompanyId === booth.company!.id && flickerState
-        const isSelected = isFlicker || (!flickerCompanyId && (isLikedHighlight || isCategorySelected))
+        const isPinned = pinnedCompanyId === booth.company!.id
+        const isSelected = isFlicker || (!flickerCompanyId && (isPinned || isLikedHighlight || isCategorySelected))
         const boothX = origVbX + (booth.coords!.x_pct / 100) * origVbWidth
         const boothY = origVbY + (booth.coords!.y_pct / 100) * origVbHeight
         const boothWidth = (booth.coords!.width_pct / 100) * origVbWidth
@@ -353,9 +377,9 @@ function Floorplan({
               return `M ${boothCx + (-hw * c + hh * s)} ${boothCy + (-hw * s - hh * c)} L ${boothCx + (hw * c + hh * s)} ${boothCy + (hw * s - hh * c)} L ${boothCx + (hw * c - hh * s)} ${boothCy + (hw * s + hh * c)} L ${boothCx + (-hw * c - hh * s)} ${boothCy + (-hw * s + hh * c)} Z`
             })()
           : null
-        return { booth, boothX, boothY, boothWidth, boothHeight, boothShape, isSelected, isLikedHighlight }
+        return { booth, boothX, boothY, boothWidth, boothHeight, boothShape, isSelected, isLikedHighlight, isPinned }
       })
-  }, [booths, viewBox, useFormCategories, selectedCategories, matchedCompanyIdsForm, matchedCompanyIdsFromMatching, showOnlyMyMatches, likedCompanyIds, showOnlyMyLiked, flickerCompanyId, flickerState])
+  }, [booths, viewBox, useFormCategories, selectedCategories, matchedCompanyIdsForm, matchedCompanyIdsFromMatching, showOnlyMyMatches, likedCompanyIds, showOnlyMyLiked, flickerCompanyId, flickerState, pinnedCompanyId])
 
   const viewBoxParts = useMemo(() => viewBox.split(/\s+/).map(Number), [viewBox])
 
@@ -390,27 +414,19 @@ function Floorplan({
     showTooltip(companyNamesByCompanyId[booth.company.id] ?? booth.company.name, e.clientX, e.clientY)
   }
 
-  // Calculate distance between two touch points
-  const getTouchDistance = (touch1: React.Touch, touch2: React.Touch) => {
-    const dx = touch2.clientX - touch1.clientX
-    const dy = touch2.clientY - touch1.clientY
-    return Math.sqrt(dx * dx + dy * dy)
-  }
-
-  // Calculate center point between two touches
-  const getTouchCenter = (touch1: React.Touch, touch2: React.Touch) => {
-    return {
-      x: (touch1.clientX + touch2.clientX) / 2,
-      y: (touch1.clientY + touch2.clientY) / 2
-    }
-  }
+  // Mobile pan and zoom. The container is drawn as
+  //   translate3d(panX, panY) scale(zoom)   around its centre,
+  // so a map point at offset d from the untransformed centre c is on screen at
+  // c + pan + zoom * d. The pan is in screen pixels, so the map follows the
+  // finger one to one.
+  const MAX_ZOOM = 4
 
   // Update transform directly on DOM for performance (only during touch)
   const updateTransform = useRef(() => {
     if (floorplanContainerRef.current) {
       const { zoom, panX, panY } = zoomStateRef.current
       // Use translate3d for GPU acceleration
-      floorplanContainerRef.current.style.transform = `translate3d(${panX / zoom}px, ${panY / zoom}px, 0) scale(${zoom})`
+      floorplanContainerRef.current.style.transform = `translate3d(${panX}px, ${panY}px, 0) scale(${zoom})`
     }
   }).current
 
@@ -421,156 +437,226 @@ function Floorplan({
     setMobilePan({ x: panX, y: panY })
   }).current
 
+  // The untransformed centre of the container, in client coordinates.
+  const containerCenter = () => {
+    const r = floorplanContainerRef.current!.getBoundingClientRect()
+    const { panX, panY } = zoomStateRef.current
+    return { x: r.left + r.width / 2 - panX, y: r.top + r.height / 2 - panY }
+  }
+
+  // The zoomed map always covers its own box: it cannot be dragged past an edge.
+  const clampPan = (zoom: number, x: number, y: number) => {
+    const el = floorplanContainerRef.current
+    if (!el) return { x: 0, y: 0 }
+    const maxX = ((zoom - 1) * el.offsetWidth) / 2
+    const maxY = ((zoom - 1) * el.offsetHeight) / 2
+    return { x: Math.max(-maxX, Math.min(maxX, x)), y: Math.max(-maxY, Math.min(maxY, y)) }
+  }
+
+  // Set the zoom, moving the map point that was under `from` to `to`.
+  const zoomAround = (zoom: number, from: { x: number; y: number }, to: { x: number; y: number }) => {
+    const s = zoomStateRef.current
+    const c = containerCenter()
+    const dx = (from.x - c.x - s.panX) / s.zoom
+    const dy = (from.y - c.y - s.panY) / s.zoom
+    const pan = clampPan(zoom, to.x - c.x - zoom * dx, to.y - c.y - zoom * dy)
+    s.zoom = zoom
+    s.panX = pan.x
+    s.panY = pan.y
+  }
+
+  const touchPoints = (e: React.TouchEvent) =>
+    Array.from(e.touches, (t) => ({ x: t.clientX, y: t.clientY }))
+
+  const midpoint = (a: { x: number; y: number }, b: { x: number; y: number }) =>
+    ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 })
+
+  // (Re)start a gesture from the fingers that are down now, so lifting one
+  // finger of a pinch carries on as a pan.
+  const beginGesture = (pts: { x: number; y: number }[]) => {
+    lastPanPointRef.current = pts.length === 1 ? pts[0] : null
+    lastTouchDistanceRef.current = pts.length === 2 ? Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y) : null
+    lastTouchCenterRef.current = pts.length === 2 ? midpoint(pts[0], pts[1]) : null
+  }
+
+  // will-change only while the map moves. Set permanently, the browser keeps
+  // scaling a snapshot taken at 1x, so a zoomed map stays blurry; without it
+  // the map is redrawn sharp as soon as it stops.
+  const setMoving = (moving: boolean) => {
+    if (floorplanContainerRef.current) floorplanContainerRef.current.style.willChange = moving ? "transform" : ""
+  }
+
+  const cancelFocusAnimation = () => {
+    if (focusAnimRef.current) {
+      cancelAnimationFrame(focusAnimRef.current)
+      focusAnimRef.current = null
+      setMoving(false)
+      syncState()
+    }
+  }
+
   // Handle touch start
   const handleTouchStart = (e: React.TouchEvent) => {
-    if (rafIdRef.current) {
-      cancelAnimationFrame(rafIdRef.current)
-      rafIdRef.current = null
-    }
+    cancelFocusAnimation()
+    setMoving(true)
+    const pts = touchPoints(e)
+    beginGesture(pts)
+    if (pts.length !== 1) return
 
-    if (e.touches.length === 1) {
-      // Single touch - prepare for panning
-      const touch = e.touches[0]
-      if (floorplanContainerRef.current) {
-        const rect = floorplanContainerRef.current.getBoundingClientRect()
-        lastPanPointRef.current = {
-          x: touch.clientX - rect.left,
-          y: touch.clientY - rect.top
-        }
-        isPanningRef.current = zoomStateRef.current.zoom > 1
-      }
-      
-      // Double tap to zoom
-      const now = Date.now()
-      const timeSinceLastTap = now - lastTapTime.current
-      if (timeSinceLastTap < 300 && timeSinceLastTap > 0) {
-        // Double tap detected
-        if (zoomStateRef.current.zoom === 1) {
-          zoomStateRef.current.zoom = 2
-          zoomStateRef.current.panX = 0
-          zoomStateRef.current.panY = 0
-        } else {
-          zoomStateRef.current.zoom = 1
-          zoomStateRef.current.panX = 0
-          zoomStateRef.current.panY = 0
-        }
-        updateTransform()
-        syncState()
-        lastTapTime.current = 0
-      } else {
-        lastTapTime.current = now
-      }
-    } else if (e.touches.length === 2) {
-      // Two touches - prepare for pinch zoom
-      isPanningRef.current = false
-      const distance = getTouchDistance(e.touches[0], e.touches[1])
+    // Double tap: zoom in to 2x on the tapped spot, or back out to 1x.
+    const now = Date.now()
+    if (now - lastTapTime.current < 300) {
+      zoomAround(zoomStateRef.current.zoom === 1 ? 2 : 1, pts[0], pts[0])
+      updateTransform()
+      syncState()
+      lastTapTime.current = 0
+    } else {
+      lastTapTime.current = now
+    }
+  }
+
+  // Apply the latest finger positions: one finger pans (when zoomed in), two
+  // fingers zoom around their midpoint and pan with it.
+  const applyPendingMove = () => {
+    rafIdRef.current = null
+    const pts = pendingTouchesRef.current
+    const s = zoomStateRef.current
+    if (pts.length === 1 && lastPanPointRef.current) {
+      const last = lastPanPointRef.current
+      const pan = clampPan(s.zoom, s.panX + pts[0].x - last.x, s.panY + pts[0].y - last.y)
+      s.panX = pan.x
+      s.panY = pan.y
+      lastPanPointRef.current = pts[0]
+    } else if (pts.length === 2 && lastTouchDistanceRef.current && lastTouchCenterRef.current) {
+      const distance = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y)
+      const center = midpoint(pts[0], pts[1])
+      const zoom = Math.max(1, Math.min(MAX_ZOOM, s.zoom * (distance / lastTouchDistanceRef.current)))
+      zoomAround(zoom, lastTouchCenterRef.current, center)
       lastTouchDistanceRef.current = distance
-      const center = getTouchCenter(e.touches[0], e.touches[1])
-      if (floorplanContainerRef.current) {
-        const rect = floorplanContainerRef.current.getBoundingClientRect()
-        lastTouchCenterRef.current = {
-          x: center.x - rect.left,
-          y: center.y - rect.top
-        }
-      }
+      lastTouchCenterRef.current = center
+    } else {
+      return
     }
+    updateTransform()
   }
 
-  // Handle touch move - use requestAnimationFrame for smooth updates
+  // Handle touch move - batched to one update per animation frame.
+  // touch-action: none on the container already stops the page from scrolling.
   const handleTouchMove = (e: React.TouchEvent) => {
-    e.preventDefault() // Prevent scrolling while zooming/panning
-    
-    if (rafIdRef.current) {
-      cancelAnimationFrame(rafIdRef.current)
-    }
+    pendingTouchesRef.current = touchPoints(e)
+    if (rafIdRef.current === null) rafIdRef.current = requestAnimationFrame(applyPendingMove)
+  }
 
-    rafIdRef.current = requestAnimationFrame(() => {
-      if (e.touches.length === 1 && isPanningRef.current && zoomStateRef.current.zoom > 1) {
-        // Single touch panning (only when zoomed)
-        const touch = e.touches[0]
-        if (floorplanContainerRef.current && lastPanPointRef.current) {
-          const rect = floorplanContainerRef.current.getBoundingClientRect()
-          const currentX = touch.clientX - rect.left
-          const currentY = touch.clientY - rect.top
-          
-          const deltaX = currentX - lastPanPointRef.current.x
-          const deltaY = currentY - lastPanPointRef.current.y
-          
-          // Constrain pan to prevent going too far off screen
-          const maxPan = 200 * zoomStateRef.current.zoom
-          zoomStateRef.current.panX = Math.max(-maxPan, Math.min(maxPan, zoomStateRef.current.panX + deltaX))
-          zoomStateRef.current.panY = Math.max(-maxPan, Math.min(maxPan, zoomStateRef.current.panY + deltaY))
-          
-          updateTransform()
-          lastPanPointRef.current = { x: currentX, y: currentY }
-        }
-      } else if (e.touches.length === 2) {
-        // Pinch zoom
-        isPanningRef.current = false
-        const distance = getTouchDistance(e.touches[0], e.touches[1])
-        
-        if (lastTouchDistanceRef.current !== null && lastTouchDistanceRef.current > 0 && lastTouchCenterRef.current) {
-          const scaleChange = distance / lastTouchDistanceRef.current
-          const newZoom = Math.max(1, Math.min(4, zoomStateRef.current.zoom * scaleChange))
-          
-          if (floorplanContainerRef.current) {
-            const rect = floorplanContainerRef.current.getBoundingClientRect()
-            const currentCenter = getTouchCenter(e.touches[0], e.touches[1])
-            const centerX = currentCenter.x - rect.left
-            const centerY = currentCenter.y - rect.top
-            
-            // Calculate pan adjustment to zoom towards touch center
-            const zoomDelta = newZoom - zoomStateRef.current.zoom
-            const panX = lastTouchCenterRef.current.x - centerX
-            const panY = lastTouchCenterRef.current.y - centerY
-            
-            zoomStateRef.current.panX = zoomStateRef.current.panX - panX * (zoomDelta / zoomStateRef.current.zoom)
-            zoomStateRef.current.panY = zoomStateRef.current.panY - panY * (zoomDelta / zoomStateRef.current.zoom)
-            
-            // Constrain pan
-            const maxPan = 200 * newZoom
-            zoomStateRef.current.panX = Math.max(-maxPan, Math.min(maxPan, zoomStateRef.current.panX))
-            zoomStateRef.current.panY = Math.max(-maxPan, Math.min(maxPan, zoomStateRef.current.panY))
-          }
-          
-          zoomStateRef.current.zoom = newZoom
-          updateTransform()
-        }
-        
-        lastTouchDistanceRef.current = distance
-        const center = getTouchCenter(e.touches[0], e.touches[1])
-        if (floorplanContainerRef.current) {
-          const rect = floorplanContainerRef.current.getBoundingClientRect()
-          lastTouchCenterRef.current = {
-            x: center.x - rect.left,
-            y: center.y - rect.top
-          }
-        }
+  // Handle touch end - finish the pending frame, then sync state once no finger is left
+  const handleTouchEnd = (e: React.TouchEvent) => {
+    if (rafIdRef.current !== null) {
+      cancelAnimationFrame(rafIdRef.current)
+      applyPendingMove()
+    }
+    beginGesture(touchPoints(e))
+    if (e.touches.length === 0) {
+      setMoving(false)
+      syncState()
+    }
+  }
+
+  // Glide the pan to `to` (ease-out), or jump there when motion is reduced.
+  const animatePan = (to: { x: number; y: number }) => {
+    const s = zoomStateRef.current
+    const from = { x: s.panX, y: s.panY }
+    if (from.x === to.x && from.y === to.y) return
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      s.panX = to.x
+      s.panY = to.y
+      updateTransform()
+      syncState()
+      return
+    }
+    setMoving(true)
+    const start = performance.now()
+    const step = (now: number) => {
+      const t = Math.min(1, (now - start) / 450)
+      const k = 1 - Math.pow(1 - t, 3)
+      s.panX = from.x + (to.x - from.x) * k
+      s.panY = from.y + (to.y - from.y) * k
+      updateTransform()
+      if (t < 1) {
+        focusAnimRef.current = requestAnimationFrame(step)
+      } else {
+        focusAnimRef.current = null
+        setMoving(false)
+        syncState()
       }
-      
-      rafIdRef.current = null
-    })
+    }
+    focusAnimRef.current = requestAnimationFrame(step)
   }
 
-  // Handle touch end - sync state
-  const handleTouchEnd = () => {
-    if (rafIdRef.current) {
-      cancelAnimationFrame(rafIdRef.current)
-      rafIdRef.current = null
+  // Bring a booth into view. Unless it is already comfortably visible, pan the
+  // map so the booth sits in the middle of the part of the map you can see
+  // (its frame, minus the fixed header and the filter bar). After a search the
+  // page also scrolls to it if it is still off screen.
+  const focusBooth = (boothId: string, scrollPage: boolean) => {
+    const el = floorplanContainerRef.current
+    const frame = el?.parentElement
+    const boothEl = el?.querySelector(`[data-booth="${CSS.escape(boothId)}"]`)
+    if (!el || !frame || !boothEl) return
+    cancelFocusAnimation()
+
+    const s = zoomStateRef.current
+    const c = containerCenter()
+    const b = boothEl.getBoundingClientRect()
+    const dx = (b.left + b.width / 2 - c.x - s.panX) / s.zoom
+    const dy = (b.top + b.height / 2 - c.y - s.panY) / s.zoom
+
+    const bandTop = Math.max(0, document.querySelector(".floorplan-header-isolated")?.getBoundingClientRect().bottom ?? 0)
+    const bandBottom = Math.min(window.innerHeight, document.querySelector(".floorplan-categories-isolated")?.getBoundingClientRect().top ?? window.innerHeight)
+    const f = frame.getBoundingClientRect()
+    const visible = {
+      left: Math.max(f.left, 0),
+      right: Math.min(f.right, window.innerWidth),
+      top: Math.max(f.top, bandTop),
+      bottom: Math.min(f.bottom, bandBottom),
     }
-    
-    isPanningRef.current = false
-    lastTouchDistanceRef.current = null
-    lastTouchCenterRef.current = null
-    lastPanPointRef.current = null
-    
-    // Sync ref state to React state
-    syncState()
+    const margin = 8
+    const fits =
+      b.left >= visible.left + margin && b.right <= visible.right - margin &&
+      b.top >= visible.top + margin && b.bottom <= visible.bottom - margin
+
+    let pan = { x: s.panX, y: s.panY }
+    if (!fits) {
+      const target = visible.right > visible.left && visible.bottom > visible.top
+        ? { x: (visible.left + visible.right) / 2, y: (visible.top + visible.bottom) / 2 }
+        : c
+      pan = clampPan(s.zoom, target.x - c.x - s.zoom * dx, target.y - c.y - s.zoom * dy)
+      animatePan(pan)
+    }
+
+    if (scrollPage) {
+      // Where the booth's centre ends up once the pan is done.
+      const y = c.y + pan.y + s.zoom * dy
+      if (y < bandTop + margin || y > bandBottom - margin) {
+        const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches
+        window.scrollBy({ top: y - (bandTop + bandBottom) / 2, behavior: reduce ? "auto" : "smooth" })
+      }
+    }
   }
+
+  // Phones: once the popup for a newly picked booth is closed, bring it into view.
+  useEffect(() => {
+    if (isDesktop || !pinned || popupOpen || focusedPinRef.current === pinned) return
+    focusedPinRef.current = pinned
+    focusBooth(String(pinned.booth.id), pinned.scrollPage)
+  })
+
+  useEffect(() => () => {
+    if (focusAnimRef.current) cancelAnimationFrame(focusAnimRef.current)
+    if (rafIdRef.current) cancelAnimationFrame(rafIdRef.current)
+  }, [])
 
   const renderBooth = (d: (typeof boothOverlayData)[number], selected: boolean) => {
-    const fill = !selected ? "white" : d.isLikedHighlight ? "rgba(255,210,0,0.45)" : "rgba(0,51,102,0.35)"
-    const stroke = !selected ? "#e5e7eb" : d.isLikedHighlight ? "#D4A017" : "#003366"
+    // A pinned booth (phones) is a darker blue so it stands out from filter matches.
+    const fill = !selected ? "white" : d.isPinned ? "rgba(0,51,102,0.6)" : d.isLikedHighlight ? "rgba(255,210,0,0.45)" : "rgba(0,51,102,0.35)"
+    const stroke = !selected ? "#e5e7eb" : d.isPinned ? "#003366" : d.isLikedHighlight ? "#D4A017" : "#003366"
     const shared = {
       "data-booth": String(d.booth.id),
       fill,
@@ -601,7 +687,9 @@ function Floorplan({
           />
         </div>
       )}
-      <div className={`pt-32 md:pt-[90px] flex flex-col items-center w-full px-2 sm:px-4 pb-4 ${backgroundImage ? "relative z-10" : ""}`}>
+      {/* Below md this box is the frame the zoomed map is clipped to, so a
+          zoomed map does not widen the page. */}
+      <div className={`pt-32 md:pt-[90px] flex flex-col items-center w-full px-2 sm:px-4 pb-4 max-md:overflow-hidden ${backgroundImage ? "relative z-10" : ""}`}>
         {/* One floorplan. On mobile it pinch-zooms and pans; on desktop it does not. */}
         <div
           ref={floorplanContainerRef}
@@ -609,12 +697,12 @@ function Floorplan({
           onTouchStart={isDesktop ? undefined : handleTouchStart}
           onTouchMove={isDesktop ? undefined : handleTouchMove}
           onTouchEnd={isDesktop ? undefined : handleTouchEnd}
+          onTouchCancel={isDesktop ? undefined : handleTouchEnd}
           style={isDesktop ? undefined : {
             touchAction: 'none',
-            transform: `translate3d(${mobilePan.x / mobileZoom}px, ${mobilePan.y / mobileZoom}px, 0) scale(${mobileZoom})`,
+            transform: `translate3d(${mobilePan.x}px, ${mobilePan.y}px, 0) scale(${mobileZoom})`,
             transformOrigin: 'center center',
             overflow: 'hidden',
-            willChange: 'transform',
           }}
         >
           <svg
