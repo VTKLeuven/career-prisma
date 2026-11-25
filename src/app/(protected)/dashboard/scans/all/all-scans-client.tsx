@@ -510,7 +510,7 @@ export function AllScansClient({ initialScans, events }: { initialScans: Attenda
                     key={scan.id}
                     className="flex min-h-[180px] flex-col rounded-lg border border-border bg-card p-4 shadow-sm"
                   >
-                    <div className="flex items-start justify-between gap-2">
+                    <div className="flex items-start justify-between gap-2 max-md:flex-col max-md:gap-1">
                       <div className="min-w-0 flex-1">
                         <p className="font-semibold text-foreground">{displayName}</p>
                         {email ? (
@@ -527,11 +527,11 @@ export function AllScansClient({ initialScans, events }: { initialScans: Attenda
                           <p className="text-xs text-muted-foreground mt-1">{eventName}</p>
                         )}
                       </div>
-                      <div className="flex shrink-0 gap-1">
+                      <div className="flex shrink-0 gap-1 max-md:-mb-2 max-md:-ml-3 max-md:gap-0">
                         <Button
                           variant="ghost"
                           size="icon"
-                          className="h-8 w-8"
+                          className="h-8 w-8 max-md:size-11"
                           title={scan.liked ? "Remove from favourites" : "Add to favourites"}
                           onClick={() => handleToggleFavourite(scan.id, scan.liked)}
                         >
@@ -542,7 +542,7 @@ export function AllScansClient({ initialScans, events }: { initialScans: Attenda
                         <Button
                           variant="ghost"
                           size="icon"
-                          className="h-8 w-8"
+                          className="h-8 w-8 max-md:size-11"
                           title="Edit comment"
                           onClick={() => {
                             setCommentEditScanId(scan.id);
@@ -554,7 +554,7 @@ export function AllScansClient({ initialScans, events }: { initialScans: Attenda
                         <Button
                           variant="ghost"
                           size="icon"
-                          className="h-8 w-8"
+                          className="h-8 w-8 max-md:size-11"
                           title="Delete scan"
                           onClick={() => setDeletingScanId(scan.id)}
                         >
@@ -575,7 +575,7 @@ export function AllScansClient({ initialScans, events }: { initialScans: Attenda
                         Scanned {formatDateTimeBE(scan.scanned_at)} by {scannedBy}
                       </p>
                       <Collapsible className="group/collapsible w-full">
-                      <CollapsibleTrigger className="flex h-7 w-full cursor-pointer items-center justify-between rounded-md px-0 text-left text-xs text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring">
+                      <CollapsibleTrigger className="flex h-7 max-md:h-11 w-full cursor-pointer items-center justify-between rounded-md px-0 text-left text-xs text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring">
                         <span>Comment</span>
                         <ChevronDown className="h-4 w-4 shrink-0 transition-transform duration-200 group-data-[state=open]/collapsible:rotate-180" />
                       </CollapsibleTrigger>
