@@ -20,6 +20,23 @@
 
 export type NameColumns = { first_name?: string; last_name?: string; full_name?: string }
 
+/**
+ * Details the app stores with a registration from the account of the student
+ * who submitted it while logged in (src/app/actions/forms.ts). They are not
+ * form fields, but the Scanning columns dialog offers them for every slot.
+ * Event registrations do not store `_student_email` (they ask for an e-mail).
+ */
+export const STUDENT_ACCOUNT_FIELDS = [
+  { name: "_student_full_name", label: "Student full name" },
+  { name: "_student_username", label: "Student username" },
+  { name: "_student_email", label: "Student email" },
+  { name: "_student_university", label: "Student university" },
+  { name: "_student_university_status", label: "Student university status" },
+] as const
+
+/** True for a `_student_*` key: the same in every version, so it needs no per-version lookup. */
+export const isStudentAccountField = (name: string) => name.startsWith("_student_")
+
 const normalize = (key: string) => key.toLowerCase().replace(/[^a-z0-9]/g, "")
 
 const GUESS = {
@@ -32,6 +49,15 @@ function clean(value: unknown): string {
   if (typeof value !== "string") return ""
   const v = value.trim()
   return v && v !== "Unknown" ? v : ""
+}
+
+/**
+ * The e-mail for a scan: the field picked in the Scanning columns dialog,
+ * else the form's `email` answer, else the student account's e-mail.
+ */
+export function getAttendeeEmail(data: Record<string, unknown>, columns?: { email?: string } | null): string {
+  const picked = columns?.email
+  return (picked ? clean(data[picked]) : "") || clean(data.email) || clean(data._student_email)
 }
 
 /** The first field name that looks like `slot`. `_student_*` keys are added by the app, not answers. */

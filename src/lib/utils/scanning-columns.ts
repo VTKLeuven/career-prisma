@@ -12,6 +12,8 @@ export type ScanningColumns = {
   first_name?: string;
   last_name?: string;
   full_name?: string;
+  /** E-mail shown on scans; unset = the form's `email` answer, else the account e-mail. */
+  email?: string;
 };
 
 /** Extract a display string from a form field value (handles objects, arrays, etc.) */

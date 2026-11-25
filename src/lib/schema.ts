@@ -411,6 +411,7 @@ export type FormMetadata = {
     first_name?: string; // Form field name for the first name (else guessed, see getAttendeeName)
     last_name?: string; // Form field name for the last name
     full_name?: string; // Form field name for the full name
+    email?: string; // Form field name for the e-mail (else `email`, else the account e-mail)
   };
   [key: string]: unknown; // Allow other metadata fields
 };

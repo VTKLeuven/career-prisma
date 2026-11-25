@@ -34,7 +34,7 @@ import { Input } from "@/components/ui/input";
 import { getScanningDisplayValues, hasScanningColumns, type ScanningColumns } from "@/lib/utils/scanning-columns";
 import { toast } from "sonner";
 import { EmailText } from "@/components/email-text";
-import { getAttendeeName } from "@/lib/utils/attendee-name";
+import { getAttendeeEmail, getAttendeeName } from "@/lib/utils/attendee-name";
 
 export type AttendantScan = {
   id: string;
@@ -156,7 +156,7 @@ export function EventScansClient({ eventName, initialScans }: { eventName: strin
     const dataRows = scans.map(scan => {
       const response = scan.form_response_id;
       const displayName = getDisplayName(scan);
-      const email = (response.data.email as string) || (response.data._student_email as string) || "";
+      const email = getAttendeeEmail(response.data, response.form_version_id?.metadata?.scanning_columns);
       const scannedBy = typeof scan.scanned_by === 'object'
         ? scan.scanned_by.name || scan.scanned_by.email
         : 'Unknown';
@@ -204,7 +204,7 @@ export function EventScansClient({ eventName, initialScans }: { eventName: strin
     const lower = q.trim().toLowerCase();
     const data = scan.form_response_id.data;
     const name = getDisplayName(scan);
-    const email = (data.email as string) || "";
+    const email = getAttendeeEmail(data, scan.form_response_id.form_version_id?.metadata?.scanning_columns);
     const studentFullName = (data._student_full_name as string) || "";
     const studentEmail = (data._student_email as string) || "";
     const studentUsername = (data._student_username as string) || "";
@@ -305,7 +305,7 @@ export function EventScansClient({ eventName, initialScans }: { eventName: strin
               {filteredScans.map((scan) => {
                 const response = scan.form_response_id;
                 const displayName = getDisplayName(scan);
-                const email = (response.data.email as string) || "";
+                const email = getAttendeeEmail(response.data, response.form_version_id?.metadata?.scanning_columns);
                 const scanCols = getScanningDisplayValues(
                   response.data,
                   response.form_version_id?.metadata?.scanning_columns

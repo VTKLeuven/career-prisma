@@ -33,14 +33,16 @@ import {
 import {
   Select,
   SelectContent,
+  SelectGroup,
   SelectItem,
+  SelectLabel,
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
 import { ArrowLeft, Download, Eye, Trash2, Pencil, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, QrCode, Loader2, Mail, ArrowUpDown, ArrowUp, ArrowDown, Check, X, FileArchive, Archive, Scan } from "lucide-react";
 import type { FormVersion, FormResponse, FormField } from "@/lib/schema";
 import { fieldDisplayLabel, formDisplayName, isCompanyFormMetadata } from "@/lib/form-fields";
-import { guessNameColumns } from "@/lib/utils/attendee-name";
+import { STUDENT_ACCOUNT_FIELDS, guessNameColumns, isStudentAccountField } from "@/lib/utils/attendee-name";
 import { formatDateBE, formatDateTimeBE } from "@/lib/date-utils";
 import { CSV_UTF8_BOM } from "@/lib/utils/slugify";
 import { FormFieldRenderer } from "@/components/FormFieldRenderer";
@@ -149,6 +151,7 @@ export function FormResponsesClient({ formId, initialData }: { formId: string; i
     first_name?: string;
     last_name?: string;
     full_name?: string;
+    email?: string;
     university?: string;
     faculty?: string;
     master?: string;
@@ -1412,6 +1415,27 @@ export function FormResponsesClient({ formId, initialData }: { formId: string; i
 
   const selectedVersion = versions.find(v => v.id === selectedVersionId);
 
+  // Options for every Scanning columns select: the form's fields (those with
+  // answers), then details stored from the student's account.
+  const scanningFieldOptions = (
+    <>
+      <SelectItem value="__none__">— None —</SelectItem>
+      {allVersionsFields.filter((f: FormField) => f.name && f.name !== "__none__").map((f: FormField) => (
+        <SelectItem key={f.id} value={f.name}>
+          {fieldDisplayLabel(f)}
+        </SelectItem>
+      ))}
+      <SelectGroup>
+        <SelectLabel>Student account</SelectLabel>
+        {STUDENT_ACCOUNT_FIELDS.map((f) => (
+          <SelectItem key={f.name} value={f.name}>
+            {f.label}
+          </SelectItem>
+        ))}
+      </SelectGroup>
+    </>
+  );
+
   return (
     <div className="mx-auto w-full max-w-[1600px] space-y-6">
       <PageHeader
@@ -1529,6 +1553,11 @@ export function FormResponsesClient({ formId, initialData }: { formId: string; i
                     for (const slot of ["first_name", "last_name", "full_name"] as const) {
                       if (slot in saved) names[slot] = saved[slot] || "__none__";
                       else if (guess[slot]) names[slot] = guess[slot];
+                    }
+                    // Email: the saved pick, else the form's e-mail field (what scans show by default).
+                    if (!saved.email) {
+                      const emailField = allVersionsFields.find((f: FormField) => f.name === "email" || f.type === "email");
+                      if (emailField) names.email = emailField.name;
                     }
                     setScanningColumns({ ...saved, ...names });
                     setScanningColumnsDialogOpen(true);
@@ -2741,17 +2770,19 @@ export function FormResponsesClient({ formId, initialData }: { formId: string; i
           </DialogHeader>
           <div className="space-y-4 py-4">
             <div className="space-y-1">
-              <p className="text-sm font-medium">Name</p>
+              <p className="text-sm font-medium">Name and email</p>
               <p className="text-xs text-muted-foreground">
                 Pre-filled with the fields picked automatically. Scans show first + last name, else the full name, else the student&apos;s account name.
+                &quot;Student account&quot; options come from the account of a student who was logged in when registering.
               </p>
             </div>
-            {(["first_name", "last_name", "full_name"] as const).map((key) => (
+            {(["first_name", "last_name", "full_name", "email"] as const).map((key) => (
               <div key={key} className="space-y-2">
                 <Label>
                   {key === "first_name" && "First name"}
                   {key === "last_name" && "Last name"}
                   {key === "full_name" && "Full name"}
+                  {key === "email" && "Email"}
                 </Label>
                 <Select
                   value={scanningColumns[key] ?? "__none__"}
@@ -2760,14 +2791,7 @@ export function FormResponsesClient({ formId, initialData }: { formId: string; i
                   <SelectTrigger>
                     <SelectValue placeholder="Select a column..." />
                   </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="__none__">— None —</SelectItem>
-                    {allVersionsFields.filter((f: FormField) => f.name && f.name !== "__none__").map((f: FormField) => (
-                      <SelectItem key={f.id} value={f.name}>
-                        {fieldDisplayLabel(f)}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
+                  <SelectContent>{scanningFieldOptions}</SelectContent>
                 </Select>
               </div>
             ))}
@@ -2787,14 +2811,7 @@ export function FormResponsesClient({ formId, initialData }: { formId: string; i
                   <SelectTrigger>
                     <SelectValue placeholder="Select a column..." />
                   </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="__none__">— None —</SelectItem>
-                    {allVersionsFields.filter((f: FormField) => f.name && f.name !== "__none__").map((f: FormField) => (
-                      <SelectItem key={f.id} value={f.name}>
-                        {fieldDisplayLabel(f)}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
+                  <SelectContent>{scanningFieldOptions}</SelectContent>
                 </Select>
               </div>
             ))}
@@ -2815,7 +2832,7 @@ export function FormResponsesClient({ formId, initialData }: { formId: string; i
                   for (const version of versionsToUpdate) {
                     const meta = (version.metadata ?? {}) as Record<string, unknown>;
                     const versionScanningColumns: Record<string, string> = {};
-                    for (const slot of ["first_name", "last_name", "full_name", "university", "faculty", "master", "year_of_study"] as const) {
+                    for (const slot of ["first_name", "last_name", "full_name", "email", "university", "faculty", "master", "year_of_study"] as const) {
                       const selectedName = scanningColumns[slot];
                       const isNameSlot = slot === "first_name" || slot === "last_name" || slot === "full_name";
                       // An explicit "none" for a name slot is kept (""), so the guess does not fill it in again.
@@ -2824,6 +2841,11 @@ export function FormResponsesClient({ formId, initialData }: { formId: string; i
                         continue;
                       }
                       if (!selectedName || selectedName === "__none__") continue;
+                      // Student account details have the same key in every version.
+                      if (isStudentAccountField(selectedName)) {
+                        versionScanningColumns[slot] = selectedName;
+                        continue;
+                      }
                       const selectedField = allVersionsFields.find((f: FormField) => f.name === selectedName);
                       const selectedLabel = selectedField?.label || selectedField?.name || selectedName;
                       const versionFields = version.schema?.fields ?? [];
