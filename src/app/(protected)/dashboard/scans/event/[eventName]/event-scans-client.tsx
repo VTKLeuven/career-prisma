@@ -33,6 +33,8 @@ import { slugifyEventName, CSV_UTF8_BOM } from "@/lib/utils/slugify";
 import { Input } from "@/components/ui/input";
 import { getScanningDisplayValues, hasScanningColumns, type ScanningColumns } from "@/lib/utils/scanning-columns";
 import { toast } from "sonner";
+import { EmailText } from "@/components/email-text";
+import { getAttendeeName } from "@/lib/utils/attendee-name";
 
 export type AttendantScan = {
   id: string;
@@ -62,15 +64,10 @@ export type AttendantScan = {
   };
 };
 
+// The name fields an admin picked for the form (Scanning columns), else a guess; see getAttendeeName.
 function getDisplayName(scan: AttendantScan): string {
-  const data = scan.form_response_id.data;
-  const firstName = (data.firstname as string) || (data.name as string) || "";
-  const lastName = (data.lastname as string) || (data.surname as string) || "";
-  const formName = `${firstName} ${lastName}`.trim();
-  if (formName && formName !== "Unknown") return formName;
-  const studentFullName = (data._student_full_name as string) || "";
-  if (studentFullName) return studentFullName;
-  return "Unknown";
+  const response = scan.form_response_id;
+  return getAttendeeName(response.data, null, response.form_version_id?.metadata?.scanning_columns) || "Unknown";
 }
 
 /** The company's scans at one event; the page loads them on the server. */
@@ -206,9 +203,7 @@ export function EventScansClient({ eventName, initialScans }: { eventName: strin
     if (!q.trim()) return true;
     const lower = q.trim().toLowerCase();
     const data = scan.form_response_id.data;
-    const firstName = (data.firstname as string) || (data.name as string) || "";
-    const lastName = (data.lastname as string) || (data.surname as string) || "";
-    const name = `${firstName} ${lastName}`.trim();
+    const name = getDisplayName(scan);
     const email = (data.email as string) || "";
     const studentFullName = (data._student_full_name as string) || "";
     const studentEmail = (data._student_email as string) || "";
@@ -322,23 +317,23 @@ export function EventScansClient({ eventName, initialScans }: { eventName: strin
                 return (
                   <div
                     key={scan.id}
-                    className="flex min-h-[180px] flex-col rounded-lg border border-border bg-card p-4 shadow-sm"
+                    className="@container flex min-h-[180px] flex-col rounded-lg border border-border bg-card p-4 shadow-sm"
                   >
-                    <div className="flex items-start justify-between gap-2 max-md:flex-col max-md:gap-1">
+                    <div className="flex items-start justify-between gap-2 @max-sm:flex-col @max-sm:gap-1">
                       <div className="min-w-0 flex-1">
                         <p className="font-semibold text-foreground">{displayName}</p>
                         {email ? (
                           <a
                             href={`mailto:${email}`}
-                            className="text-sm text-muted-foreground hover:text-foreground hover:underline break-all"
+                            className="text-sm text-muted-foreground hover:text-foreground hover:underline wrap-anywhere"
                           >
-                            {email}
+                            <EmailText email={email} />
                           </a>
                         ) : (
                           <span className="text-sm text-muted-foreground">—</span>
                         )}
                       </div>
-                      <div className="flex shrink-0 gap-1 max-md:-mb-2 max-md:-ml-3 max-md:gap-0">
+                      <div className="flex shrink-0 gap-1 md:@max-sm:-ml-2 max-md:-mb-2 max-md:-ml-3 max-md:gap-0">
                         <Button
                           variant="ghost"
                           size="icon"

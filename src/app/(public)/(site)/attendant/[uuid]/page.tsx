@@ -8,7 +8,8 @@ import { Button } from "@/components/ui/button";
 import { Loader2, CheckCircle2, Save, Star } from "lucide-react";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import { getScanningDisplayValues, hasScanningColumns } from "@/lib/utils/scanning-columns";
+import { getScanningDisplayValues, hasScanningColumns, type ScanningColumns } from "@/lib/utils/scanning-columns";
+import { getAttendeeName } from "@/lib/utils/attendee-name";
 
 type AttendantInfo = {
   id: string;
@@ -19,12 +20,7 @@ type AttendantInfo = {
       name: string;
     };
     metadata?: {
-      scanning_columns?: {
-        university?: string;
-        faculty?: string;
-        master?: string;
-        year_of_study?: string;
-      };
+      scanning_columns?: ScanningColumns;
       [key: string]: unknown;
     };
   };
@@ -41,26 +37,13 @@ function getScanDisplayInfo(attendant: AttendantInfo) {
   const scanningColumns = attendant.form_version_id?.metadata?.scanning_columns;
   const useScanningCols = hasScanningColumns(scanningColumns);
 
-  // Student name: from student who filled the form (_student_full_name or student_id relation)
-  let name = "";
-  const metaName = data._student_full_name;
-  if (typeof metaName === "string" && metaName.trim()) {
-    name = metaName.trim();
-  } else if (attendant.student_id) {
-    const s = attendant.student_id;
-    if (s.full_name && String(s.full_name).trim()) {
-      name = String(s.full_name).trim();
-    } else {
-      const first = (s.first_name ?? "").trim();
-      const last = (s.last_name ?? "").trim();
-      name = `${first} ${last}`.trim();
-    }
-  }
-  if (!name) {
-    const first = (data.firstname as string) || (data.name as string) || "";
-    const last = (data.lastname as string) || (data.surname as string) || "";
-    name = `${first} ${last}`.trim() || "Unknown";
-  }
+  // Same name as on the company's scan list: the form's name answers, else
+  // the account of the student who filled it in (see getAttendeeName).
+  const s = attendant.student_id;
+  const accountName = s
+    ? (s.full_name && String(s.full_name).trim()) || `${(s.first_name ?? "").trim()} ${(s.last_name ?? "").trim()}`.trim()
+    : "";
+  const name = getAttendeeName(data, accountName, scanningColumns) || "Unknown";
 
   let yearOfStudy = "";
   let studyField = "";
