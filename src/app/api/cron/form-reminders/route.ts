@@ -78,7 +78,7 @@ export async function GET(request: NextRequest) {
 
   const forms: FormSummary[] = [];
   const counts = {
-    forms: 0,
+    formsProcessed: 0,
     due: 0,
     companiesReminded: 0,
     emailsSent: 0,
@@ -118,7 +118,7 @@ export async function GET(request: NextRequest) {
         summary.skipped = "no active company-form version linked to an event";
         continue;
       }
-      counts.forms++;
+      counts.formsProcessed++;
 
       try {
         const missing = await listCompaniesMissingFormResponse(form.activeVersion.id);
@@ -219,7 +219,7 @@ export async function GET(request: NextRequest) {
       level: failed ? "warn" : "info",
       event: "form_reminders",
       message:
-        `Form reminders ran: ${counts.companiesReminded} companies reminded across ${counts.forms} forms, ` +
+        `Form reminders ran: ${counts.companiesReminded} companies reminded across ${counts.formsProcessed} forms, ` +
         `${counts.skippedNoEmail} skipped without an address, ${counts.failedCompanies} failed`,
       details: {
         ...counts,
