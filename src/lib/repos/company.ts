@@ -144,6 +144,10 @@ function toCompanyWrite(payload: Partial<Company>): Record<string, unknown> {
     category: _category,
     options: _options,
     id: _id,
+    // Only setPrimaryContact() may write this: it checks the user belongs to
+    // the company. Forms that save a whole loaded company would otherwise
+    // write back whatever primary contact they loaded.
+    primary_contact_id: _primaryContactId,
     ...rest
   } = payload as Record<string, any>;
 
@@ -239,7 +243,11 @@ export async function listCompanyNames(ids: string[]): Promise<{ id: string; nam
   return prisma.company.findMany({ where: { id: { in: ids } }, select: { id: true, name: true } });
 }
 
-/** The given companies with their representatives' names and emails (form reminders). */
+/**
+ * The given companies with their representatives' names and emails (form
+ * reminders). `primary_contact_id` and each rep's `status` let the caller
+ * narrow a company to its primary contact with primaryContactOf().
+ */
 export async function listCompaniesWithRepresentatives(ids: string[]) {
   if (ids.length === 0) return [];
   return prisma.company.findMany({
@@ -247,7 +255,98 @@ export async function listCompaniesWithRepresentatives(ids: string[]) {
     select: {
       id: true,
       name: true,
-      users: { select: { id: true, email: true, first_name: true, last_name: true } },
+      primary_contact_id: true,
+      users: { select: { id: true, email: true, first_name: true, last_name: true, status: true } },
     },
   });
+}
+
+/**
+ * Account statuses automated company mail goes to: live, or waiting on its
+ * invitation -- the same two the password-reset mail serves. Never archived
+ * or pending accounts.
+ */
+const MAILABLE_REP_STATUSES = ["active", "invited"];
+
+/** Whether automated company mail may go to this representative. */
+function isMailableRep(rep: { status: string; email: string | null }): boolean {
+  return MAILABLE_REP_STATUSES.includes(rep.status) && Boolean(rep.email?.trim());
+}
+
+/**
+ * The company's primary contact among `reps` (its own users), or undefined
+ * when none is set or the one set can no longer be mailed -- archived since,
+ * or moved to another company, which `reps` then no longer holds. Undefined
+ * means: mail whoever the caller mailed before BR-66.
+ */
+export function primaryContactOf<R extends { id: string; status: string; email: string | null }>(
+  company: { primary_contact_id: string | null },
+  reps: R[]
+): R | undefined {
+  if (!company.primary_contact_id) return undefined;
+  const rep = reps.find((r) => r.id === company.primary_contact_id);
+  return rep && isMailableRep(rep) ? rep : undefined;
+}
+
+export type CompanyMailRecipient = {
+  email: string;
+  first_name: string | null;
+  last_name: string | null;
+};
+
+/**
+ * Who automated mail for a company goes to (BR-66): its primary contact when
+ * one is set and can be mailed, else every active or invited representative
+ * with an address. Empty when the company has nobody to mail.
+ */
+export async function companyPrimaryContactRecipients(companyId: string): Promise<CompanyMailRecipient[]> {
+  const company = await prisma.company.findUnique({
+    where: { id: companyId },
+    select: {
+      primary_contact_id: true,
+      users: {
+        where: { status: { in: MAILABLE_REP_STATUSES }, email: { not: null } },
+        select: { id: true, email: true, first_name: true, last_name: true, status: true },
+      },
+    },
+  });
+  if (!company) return [];
+  const mailable = company.users.filter(isMailableRep);
+  const primary = primaryContactOf(company, mailable);
+  return (primary ? [primary] : mailable).map((r) => ({
+    email: r.email!.trim(),
+    first_name: r.first_name,
+    last_name: r.last_name,
+  }));
+}
+
+/** setPrimaryContact() refusing a user; the message is safe to show. */
+export class PrimaryContactError extends Error {}
+
+/**
+ * Makes `userId` the company's primary contact, or clears it with null so
+ * mail goes to every active representative again. The only write path for
+ * `primary_contact_id` (toCompanyWrite() drops it): the user must be a
+ * representative of this very company whose account can be mailed, and
+ * anyone else is refused rather than quietly clearing the field.
+ */
+export async function setPrimaryContact(companyId: string, userId: string | null): Promise<Company> {
+  if (userId !== null) {
+    const user = await prisma.user.findUnique({
+      where: { id: userId },
+      select: { company_id: true, status: true, email: true },
+    });
+    if (!user || user.company_id !== companyId) {
+      throw new PrimaryContactError("That person is not a representative of this company.");
+    }
+    if (!isMailableRep(user)) {
+      throw new PrimaryContactError("Only an active or invited representative with an email address can be the primary contact.");
+    }
+  }
+  const row = await prisma.company.update({
+    where: { id: companyId },
+    data: { primary_contact_id: userId, date_updated: new Date() },
+    include: COMPANY_INCLUDE,
+  });
+  return shapeCompany(row) as Company;
 }

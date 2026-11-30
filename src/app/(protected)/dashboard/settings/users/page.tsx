@@ -1,7 +1,7 @@
 "use client"
 
 import * as React from "react";
-import { requestRepAction } from "@/app/actions/companies";
+import { requestRepAction, setOwnCompanyPrimaryContactAction } from "@/app/actions/companies";
 import { Company, CompanyRep } from '@/lib/schema';
 import Image from "next/image";
 import { Button } from "@/components/ui/button";
@@ -20,6 +20,15 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Badge } from "@/components/ui/badge";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import { toast } from "sonner";
 import { useSettingsCompany } from "../settings-company";
 
 
@@ -58,6 +67,8 @@ function UsersOverview({ company }: { company?: Company }) {
           <RepFormDialog company={company} />
         </div>
 
+        <PrimaryContactPicker />
+
         <motion.ul
           initial="hidden"
           whileInView="show"
@@ -92,6 +103,9 @@ function UsersOverview({ company }: { company?: Company }) {
                   {user.first_name} {user.last_name}
                 </div>
                 {user.title && <div className="mt-1 text-xs font-medium text-vtk-blue/90">{user.title}</div>}
+                {user.id === company?.primary_contact_id && (user.status === "active" || user.status === "invited") && (
+                  <Badge variant="info" className="mt-2">Primary contact</Badge>
+                )}
               </div>
               <div aria-hidden className="absolute inset-x-8 -bottom-3 h-6 rounded-full bg-black/10 blur-md opacity-0 transition-opacity duration-200 group-hover:opacity-100" />
             </motion.li>
@@ -99,6 +113,80 @@ function UsersOverview({ company }: { company?: Company }) {
         </motion.ul>
       </div>
     </section>
+  );
+}
+
+// --- Primary contact (BR-66) ---
+
+/** The Select value for "no primary contact": Radix rejects an empty value. */
+const NO_PRIMARY_CONTACT = "none";
+
+/**
+ * Picks the one representative VTK's automated mail goes to, or none, so
+ * every active representative gets it. Only active or invited reps with an
+ * address can be picked; the server checks the same, against the session's
+ * own company.
+ */
+function PrimaryContactPicker() {
+  const { company, setCompany } = useSettingsCompany();
+  const reps = (company?.representatives ?? []).filter(
+    (rep): rep is CompanyRep =>
+      Boolean(rep?.id) && (rep.status === "active" || rep.status === "invited") && Boolean(rep.email?.trim())
+  );
+  // A primary contact archived since is no longer mailed; show "None".
+  const saved = reps.some((rep) => rep.id === company?.primary_contact_id)
+    ? company!.primary_contact_id!
+    : NO_PRIMARY_CONTACT;
+  const [value, setValue] = React.useState(saved);
+  const [saving, setSaving] = React.useState(false);
+  // A save (or a reload) changes what is saved; start from that again.
+  const [loaded, setLoaded] = React.useState(saved);
+  if (loaded !== saved) {
+    setLoaded(saved);
+    setValue(saved);
+  }
+
+  const save = async () => {
+    setSaving(true);
+    try {
+      const result = await setOwnCompanyPrimaryContactAction(value === NO_PRIMARY_CONTACT ? null : value);
+      if (result.success) {
+        setCompany(result.company);
+        toast.success("Primary contact saved.");
+      } else {
+        toast.error(result.error);
+      }
+    } catch {
+      toast.error("The primary contact could not be saved.");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="mt-6 flex max-w-xl flex-col gap-2">
+      <Label htmlFor="primary-contact">Primary contact</Label>
+      <p className="text-sm text-neutral-600">
+        VTK&apos;s automated emails for your company, such as form reminders, go to this person only.
+        With no primary contact, every representative receives them.
+      </p>
+      <div className="flex flex-col gap-2 sm:flex-row">
+        <Select value={value} onValueChange={setValue} disabled={saving}>
+          <SelectTrigger id="primary-contact" className="w-full sm:flex-1"><SelectValue /></SelectTrigger>
+          <SelectContent>
+            <SelectItem value={NO_PRIMARY_CONTACT}>None — mail all representatives</SelectItem>
+            {reps.map((rep) => (
+              <SelectItem key={rep.id} value={rep.id}>
+                {`${rep.first_name ?? ""} ${rep.last_name ?? ""}`.trim() || rep.email}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+        <Button onClick={save} disabled={saving || value === saved}>
+          {saving ? "Saving..." : "Save"}
+        </Button>
+      </div>
+    </div>
   );
 }
 
