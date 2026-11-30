@@ -733,7 +733,7 @@ async function savePrimaryContact(companyId: string, userId: string | null): Pro
 
 /**
  * Admin: picks the representative a company's automated mail goes to, or
- * clears it (null) so every active representative is mailed again (BR-66).
+ * clears it (null) so every active or invited representative is mailed again (BR-66).
  */
 export async function setCompanyPrimaryContactAction(companyId: string, userId: string | null): Promise<PrimaryContactResult> {
   await requireAdminUser();

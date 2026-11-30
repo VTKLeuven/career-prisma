@@ -99,7 +99,7 @@ before a QR mailing. No admin action and no cron job is needed.
 
 `companies.primary_contact_id` names the one representative VTK's automated
 mail for that company goes to (BR-66). **Null means "mail every active
-representative"** — what happened before the column existed, and still the
+or invited representative"** — what happened before the column existed, and still the
 default. An admin sets it on the Admin tab of a company's edit panel in
 `/admin/companies`; a company's own users set it on
 `/dashboard/settings/users`, for their own company only (the action takes the
@@ -274,16 +274,21 @@ N weeks (BR-65). Two pieces of schema:
 
 Who is reminded is decided by `listCompaniesMissingFormResponse()` in
 `src/lib/repos/forms.ts`, the one query behind the responses page's
-"Incomplete" list, its manual reminder dialog and the cron, judged on a version
-(the active one for the cron):
+"Incomplete" company list, its manual reminder dialog and the cron, judged on a
+version (the active one for the cron); the "Incomplete" count on that page is
+still computed separately, client-side, by `loadCompanyStats()` in
+`responses-client.tsx`, and can differ from the list:
 
 - **Must fill it in:** the companies of the version's `event_id` (as on the
   event's company list) that hold one of its `option_ids`, when it names any.
 - **Has filled it in:** the rule the company dashboard shows "done" by — a
   response to that version or a newer one when the version is mandatory
   (`is_compulsory`), a response to *any* version of the form otherwise.
-  Archived responses do not count. So a company whose dashboard says done is
-  never reminded.
+  Archived responses do not count here, but the dashboard
+  (`checkCompanyFormCompletionBatchWithCompulsory()` and the batch checks
+  under it) does not filter them out. The two agree except for a company
+  whose only qualifying response is archived: its dashboard says done, yet it
+  is listed as incomplete and reminded.
 
 `GET /api/cron/form-reminders` (see [architecture.md](architecture.md#background-work))
 then sends to each such company whose `sent_at` is missing or at least

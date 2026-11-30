@@ -123,7 +123,7 @@ const NO_PRIMARY_CONTACT = "none";
 
 /**
  * Picks the one representative VTK's automated mail goes to, or none, so
- * every active representative gets it. Only active or invited reps with an
+ * every active or invited representative gets it. Only active or invited reps with an
  * address can be picked; the server checks the same, against the session's
  * own company.
  */

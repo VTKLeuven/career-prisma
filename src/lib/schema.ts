@@ -109,7 +109,7 @@ export type Company = {
   address: string;
   status?: string;
   representatives?: CompanyRep[];
-  /** The rep automated company mail goes to; null mails every active rep (BR-66). */
+  /** The rep automated company mail goes to; null mails every active or invited rep (BR-66). */
   primary_contact_id?: string | null;
   category?: Master[] | { master_id: string }[];
   options?: CareerEventOption[];

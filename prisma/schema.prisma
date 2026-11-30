@@ -238,7 +238,7 @@ model Company {
   vacancy_access_notified_at       DateTime?                        @db.Timestamptz(6)
   /// The representative automated company mail goes to (BR-66): form
   /// reminders and the vacancy-access mail prefer this one rep. Null means
-  /// "mail every active representative" -- the behaviour from before the
+  /// "mail every active or invited representative" -- the behaviour from before the
   /// column existed. Only written through setPrimaryContact() in
   /// src/lib/repos/company.ts, which checks the user belongs to this company;
   /// the recipient lookup ignores it once that rep is archived or moved.

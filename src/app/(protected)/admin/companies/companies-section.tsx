@@ -84,7 +84,7 @@ type CompanyRow = Pick<Company, "id" | "name" | "VAT" | "address" | "address_cit
   sub_option_history?: NonNullable<Company["sub_option_history"]>;
   /** `salesperson` is the display name; this is the id the edit form saves. */
   salesperson_id?: string | null;
-  /** The rep automated mail goes to; null mails every active rep (BR-66). */
+  /** The rep automated mail goes to; null mails every active or invited rep (BR-66). */
   primary_contact_id?: string | null;
   /** Names of the masters the company targets, for the Masters filter. */
   master_names?: string[];

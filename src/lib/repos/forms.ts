@@ -2157,9 +2157,10 @@ export type CompanyMissingFormResponse = { id: string; name: string | null };
  * - Who has: the rule the company dashboard shows "done" by
  *   (checkCompanyFormCompletionBatchWithCompulsory()) -- for a mandatory
  *   (`is_compulsory`) version a response to it or a newer version, otherwise a
- *   response to any version of the form. A company whose dashboard says the
- *   form is done is never reminded of it. Archived responses do not count, as
- *   on the responses page.
+ *   response to any version of the form. Unlike the dashboard, archived
+ *   responses do not count here, as on the responses page: a company whose
+ *   only qualifying response is archived shows "done" on its dashboard yet is
+ *   still listed (and reminded).
  *
  * Null when the version does not exist or is not a company form linked to an
  * event -- there is nobody to remind.
@@ -2191,14 +2192,21 @@ export async function listCompaniesMissingFormResponse(
     ...(metadata.is_compulsory === true ? { version_number: { gte: version.version_number } } : {}),
   };
 
+  // The option filter needs the same academic year as the attendance filter:
+  // a sale is per (company, option, year), so without it a company that bought
+  // the option in an earlier year would count. Reuse the year
+  // attendingCompaniesWhere() resolved rather than resolving it again.
+  const attending = await attendingCompaniesWhere(eventId);
+  const academicYearId = attending.companyCareerEventOptions.some.academic_year_id;
+
   return prisma.company.findMany({
     where: {
       AND: [
-        await attendingCompaniesWhere(eventId),
+        attending,
         optionIds.length > 0
           ? {
               companyCareerEventOptions: {
-                some: { status: "sold", career_event_option_id: { in: optionIds } },
+                some: { academic_year_id: academicYearId, status: "sold", career_event_option_id: { in: optionIds } },
               },
             }
           : {},

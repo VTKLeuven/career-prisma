@@ -118,6 +118,15 @@ export async function GET(request: NextRequest) {
         summary.skipped = "no active company-form version linked to an event";
         continue;
       }
+      // submitFormResponseAction() refuses answers once the active version's
+      // deadline has passed, so a reminder would point at a form that rejects
+      // the company. Same reading as there: new Date() on the stored value; a
+      // missing or unparseable deadline means there is none.
+      const deadline = metadata.deadline ? new Date(metadata.deadline) : null;
+      if (deadline && !Number.isNaN(deadline.getTime()) && now > deadline) {
+        summary.skipped = "deadline passed";
+        continue;
+      }
       counts.formsProcessed++;
 
       try {

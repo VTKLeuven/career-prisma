@@ -329,7 +329,7 @@ export class PrimaryContactError extends Error {}
 
 /**
  * Makes `userId` the company's primary contact, or clears it with null so
- * mail goes to every active representative again. The only write path for
+ * mail goes to every active or invited representative again. The only write path for
  * `primary_contact_id` (toCompanyWrite() drops it): the user must be a
  * representative of this very company whose account can be mailed, and
  * anyone else is refused rather than quietly clearing the field.
