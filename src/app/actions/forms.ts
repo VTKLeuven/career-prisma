@@ -19,6 +19,7 @@ import {
   updateFormResponse,
   countFormResponsesByForm,
   countFormVersionResponses,
+  listCompaniesMissingFormResponse,
 } from "@/lib/repos/forms";
 import type { Form, FormVersion, FormSchema, FormMetadata, FormResponse, Student } from "@/lib/schema";
 import { getCompanyById } from "@/lib/repos/company";
@@ -28,6 +29,7 @@ import {
   isSessionTokenExpiredError,
 } from "@/lib/form-submit-errors";
 import { getUserFromCookies, requireAdminUser } from "@/lib/auth-server";
+import { parseReminderSettings, validateReminderSettings } from "@/lib/form-reminders";
 import { after } from "next/server";
 import { revalidatePath } from "next/cache";
 import { loadStudentStudy } from "@/lib/student-study";
@@ -103,6 +105,7 @@ export async function fetchFormsAction(opts?: {
         slug: form.slug,
         description: form.description ?? "",
         folder: form.folder ?? null,
+        reminder_settings: parseReminderSettings(form.reminder_settings),
         is_active: form.is_active ?? true,
         metadata: (activeVersion as FormVersion & { metadata?: Record<string, unknown> })?.metadata, // Get metadata from active version
         created_at: form.created_at,
@@ -191,6 +194,12 @@ export async function updateFormAction(id: string, data: Partial<Form & { metada
     // sends just `is_active` and must not clear it.
     if (data.folder !== undefined) {
       data = { ...data, folder: normalizeFormFolder(data.folder) };
+    }
+    // Likewise reminder settings (BR-65): only the edit dialog sends them, and
+    // only for a company form. Checked strictly here because updateForm()
+    // writes whatever object it is given into the JSON column.
+    if (data.reminder_settings !== undefined) {
+      data = { ...data, reminder_settings: validateReminderSettings(data.reminder_settings) };
     }
     // If metadata is provided, we need to update the active form version instead
     if (data.metadata !== undefined) {
@@ -329,6 +338,19 @@ export async function fetchAllFormResponsesAction(formVersionId: string) {
     console.error("Error fetching all form responses:", error);
     throw error;
   }
+}
+
+/**
+ * Ids of the companies that still have to fill in the company form, judged on
+ * `formVersionId` -- the query the reminder dialog and the automatic reminders
+ * use (listCompaniesMissingFormResponse()), so the responses page's
+ * "incomplete" list shows exactly who they would mail. Empty for a version
+ * that is not a company form linked to an event.
+ */
+export async function fetchCompanyIdsMissingFormResponseAction(formVersionId: string): Promise<string[]> {
+  await requireAdminUser();
+  const missing = await listCompaniesMissingFormResponse(formVersionId);
+  return (missing ?? []).map((c) => c.id);
 }
 
 /** A form and its versions, for the responses page -- one round trip. */

@@ -176,8 +176,12 @@ function toCompanyWrite(payload: Partial<Company>): Record<string, unknown> {
  * company with five levels of nested expansion and filtered in JavaScript. The
  * relation is a plain join, so the database can answer it directly.
  */
-/** Companies that bought an option for this event, in the event's academic year. */
-async function attendingCompaniesWhere(eventId: string) {
+/**
+ * Companies that bought an option for this event, in the event's academic
+ * year. Also what lib/repos/forms.ts counts as "a company of the event" for
+ * form reminders, so the two lists cannot disagree.
+ */
+export async function attendingCompaniesWhere(eventId: string) {
   const event = await prisma.careerEvent.findUnique({
     where: { id: eventId },
     select: { academic_year_id: true },

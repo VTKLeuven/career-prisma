@@ -112,7 +112,25 @@ serving the old copy offline.
 `src/lib/email-job-manager.ts` runs batched email jobs in process (queued →
 processing → completed, with cooldowns for SMTP rate limits). Admin UI at
 `/admin/email-queue`. `src/app/api/cron/` holds endpoints meant to be hit on a
-schedule.
+schedule. Each is a `GET` that answers 401 unless it carries
+`Authorization: Bearer $CRON_SECRET` (and refuses everything while
+`CRON_SECRET` is unset), and writes one `cron` row to `system_logs` per run:
+
+| Endpoint | When | What |
+|---|---|---|
+| `/api/cron/sync-company-matches` | daily, 00:00 UTC | Syncs every active matching software's company matches. |
+| `/api/cron/form-reminders` | **daily**, 08:00 UTC | Automatic form reminders (BR-65): mails companies that still have not filled in a company form with reminders switched on, at most once per `interval_weeks` each. See [data-model.md](data-model.md#automatic-form-reminders). |
+
+`vercel.json` lists both schedules, but the app runs as a Docker container
+with no scheduler of its own: something outside it (the host's cron, a CI
+schedule, an uptime pinger) has to call these URLs. The reminder intervals
+are counted in days, so `form-reminders` must be called **once a day** --
+less often delays reminders, more often sends nothing extra. Its
+`?dryRun=1` sends and writes nothing and returns, per form, how many companies
+are due and the mail the first of them would get; use it to check a template
+or a schedule before switching it on. On the dev site (`DEV_ENVIRONMENT`)
+`sendEmail()` sends nothing, but the run still records the companies as
+reminded. `/admin/system-status` shows each endpoint's last run.
 
 ## System logs
 
@@ -150,8 +168,9 @@ Sources so far:
   `job_cancelled`, with counts and the admin who started or cancelled them.
   `/admin/email-queue` is the live, in-memory view of the same queue and is
   empty after a restart; the log is what survives.
-- `cron` — one row per run of a scheduled endpoint (`sync_company_matches`),
-  at `warn` when some items failed and `error` when the run did.
+- `cron` — one row per run of a scheduled endpoint (`sync_company_matches`,
+  `form_reminders`), at `warn` when some items failed and `error` when the run
+  did. A `form-reminders` dry run writes none.
 
 Events anyone can trigger without signing in — a failed sign-in, a bad reset
 or invite link — pass `capped: true`, which lets at most 30 per minute of each

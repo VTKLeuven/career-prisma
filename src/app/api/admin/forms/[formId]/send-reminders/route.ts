@@ -10,6 +10,7 @@ import { getFormVersionWithForm } from "@/lib/repos/forms";
 import { listCompanyNames } from "@/lib/repos/company";
 import { listUserContacts } from "@/lib/repos/users";
 import { formDisplayName } from "@/lib/form-fields";
+import { buildReminderEmail, companyFormUrl, weeksOpen } from "@/lib/form-reminders";
 
 export async function POST(
   request: NextRequest,
@@ -60,11 +61,8 @@ export async function POST(
       );
     }
 
-    const baseUrl =
-      process.env.NEXT_PUBLIC_APP_URL ||
-      process.env.NEXT_PUBLIC_FORM_DOMAIN ||
-      "http://localhost:3000";
-    const formUrl = `${baseUrl}/forms/company/${eventId}/${form.slug}`;
+    const formUrl = companyFormUrl(String(eventId), form.slug ?? "");
+    const formWeeksOpen = weeksOpen(formVersion.created_at ?? form.created_at);
     // Reminders go to company representatives, who know the form by its
     // display name, not the internal one.
     const formName = formDisplayName(form, metadata);
@@ -104,65 +102,22 @@ export async function POST(
         [rep.first_name, rep.last_name].filter(Boolean).join(" ") || "there";
 
       tasks.push(async (): Promise<EmailTaskResult> => {
-        let emailSubject = subject
-          .replace(/{name}/g, repName)
-          .replace(/{company}/g, companyName)
-          .replace(/{form_name}/g, formName);
-
-        const formLinkHtml = `<a href="${formUrl}" style="display: inline-block; padding: 12px 24px; background-color: #2563eb; color: #ffffff; text-decoration: none; border-radius: 5px; margin: 20px 0; font-weight: 500;">Complete Form</a><br><br><p style="word-break: break-all; color: #2563eb;">${formUrl}</p>`;
-
-        let emailContent = content
-          .replace(/{name}/g, repName)
-          .replace(/{company}/g, companyName)
-          .replace(/{form_name}/g, formName)
-          .replace(/{form_link}/g, formLinkHtml);
-
-        if (!emailContent.includes("<") || !emailContent.includes(">")) {
-          emailContent = emailContent.replace(/\n/g, "<br>");
-        }
-
-        if (
-          !emailContent.includes("<p>") &&
-          !emailContent.includes("<div>")
-        ) {
-          emailContent = `<p>${emailContent.replace(/<br>/g, "</p><p>")}</p>`;
-        }
-
-        emailContent = `
-          <!DOCTYPE html>
-          <html>
-            <head>
-              <meta charset="utf-8">
-              <meta name="viewport" content="width=device-width, initial-scale=1.0">
-              <style>
-                body { 
-                  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif; 
-                  line-height: 1.6; 
-                  color: #333; 
-                  margin: 0;
-                  padding: 0;
-                  background-color: #f5f5f5;
-                }
-                .container { 
-                  max-width: 600px; 
-                  margin: 0 auto; 
-                  padding: 40px 20px;
-                  background-color: #ffffff;
-                }
-              </style>
-            </head>
-            <body>
-              <div class="container">
-                ${emailContent}
-              </div>
-            </body>
-          </html>
-        `;
+        // Rendered exactly as the automatic reminders are (lib/form-reminders.ts).
+        const email = buildReminderEmail(
+          { subject, content },
+          {
+            name: repName,
+            company: companyName,
+            form_name: formName,
+            form_url: formUrl,
+            weeks_open: formWeeksOpen,
+          }
+        );
 
         await sendEmail({
           to: repEmail,
-          subject: emailSubject,
-          html: emailContent,
+          subject: email.subject,
+          html: email.html,
         });
 
         return "sent";
