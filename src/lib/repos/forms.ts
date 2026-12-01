@@ -5,6 +5,8 @@ import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import type { Form, FormVersion, FormResponse, FormSchema, FormMetadata, FormField } from "@/lib/schema";
 import { shapeDate, shapeTime } from "@/lib/repos/_shape";
+import { attendingCompaniesWhere } from "@/lib/repos/company";
+import { parseReminderSettings } from "@/lib/form-reminders";
 
 /**
  * Ids cross this API as strings; forms, versions and responses use integer keys.
@@ -278,7 +280,15 @@ export async function duplicateForm(id: string | number) {
         const source = await tx.form.findUnique({ where: { id: formId } });
         if (!source) throw new Error("Form not found");
 
-        const { id: _id, created_at: _created, updated_at: _updated, name, slug, ...rest } = source;
+        const { id: _id, created_at: _created, updated_at: _updated, name, slug, reminder_settings, ...rest } = source;
+        // The copy keeps the reminder template but starts with reminders off
+        // (BR-65): its versions still point at the source's event, so once
+        // enabled it would otherwise mail those companies a second reminder
+        // for what is meant to be a draft.
+        const copyReminderSettings =
+          reminder_settings == null
+            ? Prisma.DbNull
+            : ({ ...parseReminderSettings(reminder_settings), enabled: false } as Prisma.InputJsonValue);
 
         const copyName = await firstFreeValue(
           (n) => withSuffix(name, n === 1 ? " (copy)" : ` (copy ${n})`),
@@ -329,6 +339,7 @@ export async function duplicateForm(id: string | number) {
             ...rest,
             name: copyName,
             slug: copySlug,
+            reminder_settings: copyReminderSettings,
             is_active: false,
             created_at: now,
             updated_at: now,
@@ -2122,4 +2133,247 @@ export async function listLiveResponsesForVersions(versionIds: Array<string | nu
 export async function getFormSlug(formId: string): Promise<string | null> {
   const form = await prisma.form.findUnique({ where: { id: Number(formId) }, select: { slug: true } });
   return form?.slug ?? null;
+}
+
+/* ------------------------------------------------------------------ *
+ * Form reminders (BR-65): who still has to fill a company form in
+ * ------------------------------------------------------------------ */
+
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** A company that still has to fill a company form in. */
+export type CompanyMissingFormResponse = {
+  id: string;
+  name: string | null;
+  /**
+   * When the company came to have to fill the form in: the creation date of
+   * its first sold sale linked to the event or, when the version names
+   * options, of its first sale of one of them, whichever is later. Sales keep
+   * no "sold at", so a sale created earlier and sold later counts from its
+   * creation. Null only if no such sale has a date. The automatic reminders
+   * wait for it (firstReminderDueFrom()).
+   */
+  assigned_at: Date | null;
+};
+
+/**
+ * The companies that must fill in the company form `formVersionId` belongs to
+ * and have not, judged on that version's settings. The single definition
+ * behind the responses page's "incomplete" list, its manual reminder dialog
+ * (/api/admin/forms/<id>/reminder-recipients) and the automatic reminders
+ * (/api/cron/form-reminders), so what an admin previews is what gets mailed.
+ *
+ * - Who must: the companies of the version's `event_id`
+ *   (attendingCompaniesWhere(), as the event's company list), narrowed to
+ *   those holding one of its `option_ids` when it names any.
+ * - Who has: the rule the company dashboard shows "done" by
+ *   (checkCompanyFormCompletionBatchWithCompulsory()) -- for a mandatory
+ *   (`is_compulsory`) version a response to it or a newer version, otherwise a
+ *   response to any version of the form. Unlike the dashboard, archived
+ *   responses do not count here, as on the responses page: a company whose
+ *   only qualifying response is archived shows "done" on its dashboard yet is
+ *   still listed (and reminded).
+ *
+ * Null when the version does not exist or is not a company form linked to an
+ * event -- there is nobody to remind.
+ */
+export async function listCompaniesMissingFormResponse(
+  formVersionId: string | number
+): Promise<CompanyMissingFormResponse[] | null> {
+  const id = num(formVersionId);
+  if (id == null) return null;
+  const version = await prisma.formVersion.findUnique({
+    where: { id },
+    select: { form_id: true, version_number: true, metadata: true },
+  });
+  const metadata = (version?.metadata ?? null) as FormMetadata | null;
+  if (!version?.form_id || !metadata?.is_company_form) return null;
+  const eventId = metadata.event_id ? String(metadata.event_id) : "";
+  if (!UUID_PATTERN.test(eventId)) return null;
+
+  // Option ids are stored as typed by the editor; anything that is not a uuid
+  // could never match and would make Postgres reject the whole query.
+  const optionIds = (Array.isArray(metadata.option_ids) ? metadata.option_ids : [])
+    .map((o) => String(o))
+    .filter((o) => UUID_PATTERN.test(o));
+  const namesOptions = Array.isArray(metadata.option_ids) && metadata.option_ids.length > 0;
+  if (namesOptions && optionIds.length === 0) return [];
+
+  const completedVersions: Prisma.FormVersionWhereInput = {
+    form_id: version.form_id,
+    ...(metadata.is_compulsory === true ? { version_number: { gte: version.version_number } } : {}),
+  };
+
+  // The option filter needs the same academic year as the attendance filter:
+  // a sale is per (company, option, year), so without it a company that bought
+  // the option in an earlier year would count. Reuse the year
+  // attendingCompaniesWhere() resolved rather than resolving it again.
+  const attending = await attendingCompaniesWhere(eventId);
+  const academicYearId = attending.companyCareerEventOptions.some.academic_year_id;
+
+  const rows = await prisma.company.findMany({
+    where: {
+      AND: [
+        attending,
+        optionIds.length > 0
+          ? {
+              companyCareerEventOptions: {
+                some: { academic_year_id: academicYearId, status: "sold", career_event_option_id: { in: optionIds } },
+              },
+            }
+          : {},
+        { formResponses: { none: { AND: [NOT_ARCHIVED, { formVersion: completedVersions }] } } },
+      ],
+    },
+    select: {
+      id: true,
+      name: true,
+      // The sales behind both conditions above, for assigned_at.
+      companyCareerEventOptions: {
+        where: {
+          academic_year_id: academicYearId,
+          status: "sold",
+          OR: [
+            { careerEventOption: { careerEventOptionEvents: { some: { career_event_id: eventId } } } },
+            ...(optionIds.length > 0 ? [{ career_event_option_id: { in: optionIds } }] : []),
+          ],
+        },
+        select: {
+          date_created: true,
+          career_event_option_id: true,
+          careerEventOption: {
+            select: { careerEventOptionEvents: { where: { career_event_id: eventId }, select: { career_event_id: true }, take: 1 } },
+          },
+        },
+      },
+    },
+    orderBy: { name: "asc" },
+  });
+
+  const earliest = (dates: Date[]) =>
+    dates.length > 0 ? new Date(Math.min(...dates.map((d) => d.getTime()))) : null;
+  return rows.map(({ companyCareerEventOptions: sales, ...company }) => {
+    const attendingSince = earliest(
+      sales.filter((s) => s.careerEventOption.careerEventOptionEvents.length > 0).map((s) => s.date_created)
+    );
+    const optionSince =
+      optionIds.length > 0
+        ? earliest(sales.filter((s) => optionIds.includes(s.career_event_option_id)).map((s) => s.date_created))
+        : attendingSince;
+    const assigned_at =
+      attendingSince && optionSince
+        ? new Date(Math.max(attendingSince.getTime(), optionSince.getTime()))
+        : attendingSince ?? optionSince;
+    return { ...company, assigned_at };
+  });
+}
+
+/** A form with automatic reminders switched on, and what the cron needs of it. */
+export type FormWithReminders = {
+  id: number;
+  name: string;
+  display_name: string | null;
+  slug: string | null;
+  created_at: Date | null;
+  /** Raw; read it with parseReminderSettings(). */
+  reminder_settings: unknown;
+  activeVersion: { id: number; created_at: Date | null; metadata: FormMetadata | null } | null;
+};
+
+/**
+ * Enabled forms whose `reminder_settings.enabled` is true. A disabled form is
+ * left out: companies cannot open it, so a reminder would link to nothing.
+ */
+export async function listFormsWithRemindersEnabled(): Promise<FormWithReminders[]> {
+  const rows = await prisma.form.findMany({
+    where: { is_active: true, reminder_settings: { path: ["enabled"], equals: true } },
+    select: {
+      id: true,
+      name: true,
+      display_name: true,
+      slug: true,
+      created_at: true,
+      reminder_settings: true,
+      formVersions: {
+        where: { is_active: true },
+        select: { id: true, created_at: true, metadata: true },
+        orderBy: { version_number: "desc" },
+        take: 1,
+      },
+    },
+    orderBy: { id: "asc" },
+  });
+  return rows.map(({ formVersions, ...form }) => {
+    const v = formVersions[0];
+    return {
+      ...form,
+      activeVersion: v ? { id: v.id, created_at: v.created_at, metadata: v.metadata as FormMetadata | null } : null,
+    };
+  });
+}
+
+/** When each company was last sent an automatic reminder for the form. */
+export async function listFormReminderSends(formId: number): Promise<Map<string, Date>> {
+  const rows = await prisma.formReminderSend.findMany({
+    where: { form_id: formId },
+    select: { company_id: true, sent_at: true },
+  });
+  return new Map(rows.map((r) => [r.company_id, r.sent_at]));
+}
+
+/**
+ * `sent_at` matches `at` to the millisecond. Postgres keeps microseconds and a
+ * JavaScript Date does not, so a row written with the column's now() default
+ * never equals the Date read back from it.
+ */
+function sentAtIs(at: Date): Prisma.DateTimeFilter {
+  return { gte: at, lt: new Date(at.getTime() + 1) };
+}
+
+/**
+ * Claims the right to remind a company now by moving its `sent_at` to `now`
+ * -- but only if it still holds `seen`, the value the decision to remind was
+ * based on (null: no row yet). False means another run got there first, so
+ * two overlapping cron calls never mail a company twice. Claimed before
+ * sending; undo with releaseFormReminderSend() if no mail went out.
+ */
+export async function claimFormReminderSend(
+  formId: number,
+  companyId: string,
+  seen: Date | null,
+  now: Date
+): Promise<boolean> {
+  if (seen) {
+    const { count } = await prisma.formReminderSend.updateMany({
+      where: { form_id: formId, company_id: companyId, sent_at: sentAtIs(seen) },
+      data: { sent_at: now },
+    });
+    return count === 1;
+  }
+  try {
+    await prisma.formReminderSend.create({ data: { form_id: formId, company_id: companyId, sent_at: now } });
+    return true;
+  } catch (error) {
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") return false;
+    throw error;
+  }
+}
+
+/**
+ * Undoes claimFormReminderSend() after every mail to the company failed, so
+ * the next run tries again instead of waiting a whole interval. Leaves the
+ * row alone if something else has moved it since.
+ */
+export async function releaseFormReminderSend(
+  formId: number,
+  companyId: string,
+  claimedAt: Date,
+  previous: Date | null
+): Promise<void> {
+  const where = { form_id: formId, company_id: companyId, sent_at: sentAtIs(claimedAt) };
+  if (previous) {
+    await prisma.formReminderSend.updateMany({ where, data: { sent_at: previous } });
+  } else {
+    await prisma.formReminderSend.deleteMany({ where });
+  }
 }

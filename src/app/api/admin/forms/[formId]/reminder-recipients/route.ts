@@ -1,8 +1,21 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getUserFromCookies } from "@/lib/auth-server";
 import { listCompaniesWithRepresentatives, primaryContactOf } from "@/lib/repos/company";
+import { getFormById, listCompaniesMissingFormResponse } from "@/lib/repos/forms";
 
-export async function POST(request: NextRequest) {
+/**
+ * The companies a manual reminder for this form goes to, with their
+ * representatives. Which companies is decided here, by
+ * listCompaniesMissingFormResponse() -- the same query the automatic
+ * reminders (/api/cron/form-reminders) use -- judged on `formVersionId`, or on
+ * the form's active version when none is sent. It used to take the company
+ * ids the browser had worked out, which let the manual and automatic
+ * reminders disagree about who has not filled the form in.
+ */
+export async function POST(
+  request: NextRequest,
+  { params }: { params: Promise<{ formId: string }> }
+) {
   try {
     // Check authentication
     const user = await getUserFromCookies();
@@ -10,17 +23,26 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
-    const body = await request.json();
-    const { companyIds } = body;
+    const { formId } = await params;
+    const body = await request.json().catch(() => ({}));
+    const requestedVersionId = body?.formVersionId != null ? String(body.formVersionId) : null;
 
-    if (!companyIds || !Array.isArray(companyIds)) {
+    const form = await getFormById(formId);
+    if (!form) {
+      return NextResponse.json({ error: "Form not found" }, { status: 404 });
+    }
+    // Version ids are integers in the row despite the string type, so compare as strings.
+    const activeVersionId = form.form_versions?.find((v) => v.is_active)?.id;
+    const versionId = requestedVersionId ?? (activeVersionId != null ? String(activeVersionId) : null);
+    if (!versionId || !form.form_versions?.some((v) => String(v.id) === versionId)) {
       return NextResponse.json(
-        { error: "Missing required field: companyIds" },
+        { error: "Missing or unknown formVersionId for this form" },
         { status: 400 }
       );
     }
 
-    const companies = await listCompaniesWithRepresentatives(companyIds);
+    const missing = await listCompaniesMissingFormResponse(versionId);
+    const companies = await listCompaniesWithRepresentatives((missing ?? []).map((c) => c.id));
 
     // Format recipients. A company with a primary contact is reminded through
     // that one person (BR-66); otherwise every representative is listed, as

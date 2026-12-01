@@ -259,6 +259,9 @@ export default async function SystemStatusPage() {
               </Link>
               )
             </Row>
+            <Row label="Form reminders (cron)">
+              last run {formatDate(cronLogs.lastByEvent.form_reminders)}
+            </Row>
             <Row label="Sentry">
               {process.env.NEXT_PUBLIC_SENTRY_DSN ? "enabled" : "not configured"}
             </Row>

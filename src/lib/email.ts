@@ -247,6 +247,7 @@ interface EmailQueueItem {
   from: string;
   attachments?: Array<{ filename: string; content: Buffer; contentType?: string }>;
   replyTo?: string;
+  cc?: string[];
   logId: number;
   queuedAt: number;
   resolve: () => void;
@@ -444,7 +445,7 @@ async function processEmailQueue() {
       }
 
       // Send the email with retry logic
-      await sendEmailWithRetry(item.to, item.subject, item.html, item.from, item.attachments, item.replyTo);
+      await sendEmailWithRetry(item.to, item.subject, item.html, item.from, item.attachments, item.replyTo, item.cc);
       lastEmailSentAt = Date.now();
       recordEmailSent();
       emailJobManager.logEmailSent(item.logId);
@@ -453,6 +454,7 @@ async function processEmailQueue() {
         subject: item.subject,
         from: item.from,
         ...(item.replyTo && { replyTo: item.replyTo }),
+        ...(item.cc?.length && { cc: item.cc }),
         ...(item.attachments?.length && {
           attachments: item.attachments.map((a) => a.filename),
         }),
@@ -499,7 +501,8 @@ async function sendEmailWithRetry(
   html: string,
   from: string,
   attachments?: Array<{ filename: string; content: Buffer; contentType?: string }>,
-  replyTo?: string
+  replyTo?: string,
+  cc?: string[]
 ): Promise<void> {
   // Retry logic for rate-limited connections
   // Google SMTP 421 errors can require 5+ minutes to recover
@@ -525,6 +528,7 @@ async function sendEmailWithRetry(
         subject,
         html,
         ...(replyTo && { replyTo }),
+        ...(cc?.length && { cc }),
         ...(attachments?.length && {
           attachments: attachments.map((a) => ({
             filename: a.filename,
@@ -678,6 +682,7 @@ export async function sendEmail({
   from,
   attachments,
   replyTo,
+  cc,
 }: {
   to: string;
   subject: string;
@@ -685,15 +690,21 @@ export async function sendEmail({
   from?: string;
   attachments?: Array<{ filename: string; content: Buffer; contentType?: string }>;
   replyTo?: string;
+  /** Copied in; addresses equal to `to` (any case) and blanks are dropped. */
+  cc?: string[];
 }) {
+  const toKey = to.trim().toLowerCase();
+  const ccList = [...new Set((cc ?? []).map((a) => a.trim()).filter((a) => a && a.toLowerCase() !== toKey))];
+  const ccAddresses = ccList.length > 0 ? ccList : undefined;
   // The dev site (DEV_ENVIRONMENT=true) never sends real mail: it runs with
   // NODE_ENV=production and production's SMTP settings, and its data is
   // copied from real people.
   if (isDevEnvironment()) {
-    console.log(`[Email] Not sent (DEV_ENVIRONMENT): "${subject}" to ${to}`);
+    console.log(`[Email] Not sent (DEV_ENVIRONMENT): "${subject}" to ${to}${ccAddresses ? ` cc ${ccAddresses.join(", ")}` : ""}`);
     // Logged so testers on the dev site can see what would have gone out.
     logEmailEvent("info", "not_sent", `"${subject}" to ${to} — not sent on the dev site`, {
       to,
+      ...(ccAddresses && { cc: ccAddresses }),
       subject,
       reason: "DEV_ENVIRONMENT",
     });
@@ -765,6 +776,7 @@ export async function sendEmail({
       from: fromEmail,
       attachments,
       replyTo,
+      cc: ccAddresses,
       logId,
       queuedAt: Date.now(),
       resolve,

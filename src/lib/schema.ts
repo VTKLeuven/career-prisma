@@ -109,7 +109,7 @@ export type Company = {
   address: string;
   status?: string;
   representatives?: CompanyRep[];
-  /** The rep automated company mail goes to; null mails every active rep (BR-66). */
+  /** The rep automated company mail goes to; null mails every active or invited rep (BR-66). */
   primary_contact_id?: string | null;
   category?: Master[] | { master_id: string }[];
   options?: CareerEventOption[];
@@ -381,10 +381,30 @@ export type Form = {
   is_active?: boolean;
   /** Groups the form on the admin forms list; null means "No folder". */
   folder?: string | null;
+  /**
+   * Automatic reminders to companies that have not filled the form in (BR-65).
+   * Raw JSON from the database: read it through parseReminderSettings() in
+   * lib/form-reminders.ts, never directly.
+   */
+  reminder_settings?: unknown;
   // Nullable in the database: forms from the Directus era can lack either.
   created_at: string | null;
   updated_at: string | null;
   form_versions?: FormVersion[];  // Changed from 'versions' to 'form_versions'
+};
+
+/**
+ * `forms.reminder_settings` (BR-65): every `interval_weeks`, the companies of
+ * the form's event that still have not filled it in are mailed `subject` /
+ * `content`, with the `{tags}` of renderReminderTemplate() filled in. Stored
+ * per form rather than in a version's metadata so it survives a new version.
+ */
+export type FormReminderSettings = {
+  enabled: boolean;
+  /** Whole weeks between two reminders to the same company; at least 1. */
+  interval_weeks: number;
+  subject: string;
+  content: string;
 };
 
 export type FormMetadata = {

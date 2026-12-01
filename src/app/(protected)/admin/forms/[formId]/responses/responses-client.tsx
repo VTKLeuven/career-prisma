@@ -4,7 +4,7 @@ import * as React from "react";
 import { useState, useEffect, useCallback, useRef } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
-import { fetchFormResponsesPageAction, fetchAllFormResponsesAction, deleteFormResponseAction, updateFormResponseAction, initializeAttendantUuidsAction, archiveDuplicateFormResponsesAction, fetchAllFormResponsesForAllVersionsAction, updateFormVersionAction } from "@/app/actions/forms";
+import { fetchFormResponsesPageAction, fetchAllFormResponsesAction, deleteFormResponseAction, updateFormResponseAction, initializeAttendantUuidsAction, archiveDuplicateFormResponsesAction, fetchAllFormResponsesForAllVersionsAction, updateFormVersionAction, fetchCompanyIdsMissingFormResponseAction } from "@/app/actions/forms";
 import { fetchCompaniesForEventAction } from "@/app/actions/companies";
 import { fetchMastersAction, fetchFacultiesAction } from "@/app/actions/features";
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "@/components/ui/card";
@@ -39,7 +39,8 @@ import {
 } from "@/components/ui/select";
 import { ArrowLeft, Download, Eye, Trash2, Pencil, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, QrCode, Loader2, Mail, ArrowUpDown, ArrowUp, ArrowDown, Check, X, FileArchive, Archive, Scan } from "lucide-react";
 import type { FormVersion, FormResponse, FormField } from "@/lib/schema";
-import { fieldDisplayLabel, formDisplayName, isCompanyFormMetadata } from "@/lib/form-fields";
+import { fieldDisplayLabel } from "@/lib/form-fields";
+import { DEFAULT_REMINDER_CONTENT, DEFAULT_REMINDER_SUBJECT, REMINDER_TAGS } from "@/lib/form-reminders";
 import { formatDateBE, formatDateTimeBE } from "@/lib/date-utils";
 import { CSV_UTF8_BOM } from "@/lib/utils/slugify";
 import { FormFieldRenderer } from "@/components/FormFieldRenderer";
@@ -399,23 +400,23 @@ export function FormResponsesClient({ formId, initialData }: { formId: string; i
     loadCompanyStats();
   }, [selectedVersionId, versions, responses.length, isAllVersions, formId]); // Reload stats when responses change
 
+  // The version the incomplete list and the reminders are judged on: the
+  // selected one or, across all versions, the active company-form version --
+  // the one the automatic reminders use -- else any linked company version.
+  const reminderVersion = (): FormVersion | undefined => {
+    if (!isAllVersions) return versions.find((v) => v.id === selectedVersionId);
+    const isLinkedCompanyForm = (v: FormVersion) => {
+      const metadata = v.metadata as any;
+      return Boolean(metadata?.is_company_form && metadata?.event_id);
+    };
+    return versions.find((v) => v.is_active && isLinkedCompanyForm(v)) ?? versions.find(isLinkedCompanyForm);
+  };
+
   // Load incomplete companies when dialog opens
   const loadIncompleteCompanies = async () => {
     if (versions.length === 0) return;
-    
-    // In all versions mode, find any company form version
-    // In single version mode, use the selected version
-    let version: FormVersion | undefined;
-    if (isAllVersions) {
-      version = versions.find(v => {
-        const metadata = v.metadata as any;
-        return metadata?.is_company_form && metadata?.event_id;
-      });
-    } else {
-      if (!selectedVersionId) return;
-      version = versions.find(v => v.id === selectedVersionId);
-    }
-    
+
+    const version = reminderVersion();
     if (!version) return;
     
     const metadata = version.metadata as any;
@@ -431,70 +432,13 @@ export function FormResponsesClient({ formId, initialData }: { formId: string; i
         return;
       }
 
-      // Get company option IDs for filtering
+      // Which of them still have to fill the form in is decided on the
+      // server, by the query the reminder dialog and the automatic reminders
+      // use (BR-65), so this list is exactly who a reminder would go to.
       const requiredOptionIds = metadata.option_ids || [];
-      
-      // Filter companies that have the required options (or all if no options required)
-      const eligibleCompanies = companies.filter((company) => {
-        if (requiredOptionIds.length === 0) return true;
-        
-        // Extract company option IDs
-        const companyOptionIds = company.options
-          ?.map((opt) => {
-            if (typeof opt === 'string') return opt;
-            if (opt && typeof opt === 'object') {
-              if ('career_event_option_id' in opt) {
-                const optionRef = (opt as any).career_event_option_id;
-                if (typeof optionRef === 'string') return optionRef;
-                if (optionRef && typeof optionRef === 'object' && 'id' in optionRef) {
-                  return optionRef.id;
-                }
-              }
-              if ('id' in opt) return opt.id;
-            }
-            return null;
-          })
-          .filter((id): id is string => id !== null) || [];
-        
-        return requiredOptionIds.some((optionId: string) => companyOptionIds.includes(optionId));
-      });
-
-      // Get all responses to find which companies have submitted
-      let allResponses: FormResponse[];
-      if (isAllVersions) {
-        allResponses = await fetchAllFormResponsesForAllVersionsAction(formId);
-      } else {
-        allResponses = await fetchAllFormResponsesAction(selectedVersionId);
-      }
-      const completedCompanyIds = new Set<string>();
-      allResponses.forEach((response) => {
-        if (response.company_id) {
-          // Handle both string ID and Company object
-          const companyId = typeof response.company_id === 'string' 
-            ? response.company_id 
-            : (response.company_id as any)?.id;
-          if (companyId) {
-            completedCompanyIds.add(String(companyId));
-          }
-        }
-      });
-
-      console.log('[FormResponsesPage] Completed company IDs (incomplete list):', Array.from(completedCompanyIds));
-      console.log('[FormResponsesPage] Eligible company IDs (incomplete list):', eligibleCompanies.map(c => String(c.id)));
-
-      // Filter to only incomplete companies
-      const incomplete = eligibleCompanies
-        .filter((company) => {
-          const companyIdStr = String(company.id);
-          const isCompleted = completedCompanyIds.has(companyIdStr);
-          console.log('[FormResponsesPage] Company check:', { 
-            companyName: company.name, 
-            companyId: companyIdStr, 
-            isCompleted,
-            inSet: completedCompanyIds.has(companyIdStr)
-          });
-          return !isCompleted;
-        })
+      const missingIds = new Set(await fetchCompanyIdsMissingFormResponseAction(version.id));
+      const incomplete = companies
+        .filter((company) => missingIds.has(String(company.id)))
         .map((company) => {
           const salesperson = company.salesperson
             ? typeof company.salesperson === 'object' && company.salesperson !== null
@@ -592,7 +536,7 @@ export function FormResponsesClient({ formId, initialData }: { formId: string; i
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({
-          companyIds: incompleteCompanies.map(c => c.id),
+          formVersionId: reminderVersion()?.id,
         }),
       });
 
@@ -603,18 +547,14 @@ export function FormResponsesClient({ formId, initialData }: { formId: string; i
       const data = await response.json();
       setReminderRecipients(data.recipients || []);
       
-      // Set default subject and content. Reminders go to companies, so they
-      // name the form the way companies see it -- judged on the version the
-      // reminder is for, as handleSendReminders picks it.
-      const reminderVersion = isAllVersions
-        ? versions.find((v) => isCompanyFormMetadata(v.metadata))
-        : versions.find((v) => v.id === selectedVersionId);
-      const companyFormName = formDisplayName(form, reminderVersion?.metadata);
+      // Start from the same template as the automatic reminders (BR-65).
+      // {form_name} is filled in when the mail is sent, with the name
+      // companies know the form by.
       if (!reminderSubject) {
-        setReminderSubject(`Reminder: Please Complete ${companyFormName}`);
+        setReminderSubject(DEFAULT_REMINDER_SUBJECT);
       }
       if (!reminderContent) {
-        setReminderContent(`Dear {name},\n\nThis is a reminder that your company {company} still needs to complete the form ${companyFormName}.\n\nPlease complete the form by clicking the link below:\n\n{form_link}\n\nIf you have any questions, please don't hesitate to contact us.\n\nBest regards,\nThe VTK Career Team`);
+        setReminderContent(DEFAULT_REMINDER_CONTENT);
       }
     } catch (error) {
       console.error("Error loading recipients:", error);
@@ -833,16 +773,7 @@ export function FormResponsesClient({ formId, initialData }: { formId: string; i
   const handleSendReminders = async () => {
     if (!form) return;
     
-    let versionToUse: FormVersion | undefined;
-    if (isAllVersions) {
-      versionToUse = versions.find(v => {
-        const metadata = v.metadata as any;
-        return metadata?.is_company_form && metadata?.event_id;
-      });
-    } else {
-      versionToUse = versions.find(v => v.id === selectedVersionId);
-    }
-    
+    const versionToUse = reminderVersion();
     if (!versionToUse) return;
 
     const selectedRecipients: Array<{ companyId: string; repId: string; email: string }> = [];
@@ -2378,7 +2309,7 @@ export function FormResponsesClient({ formId, initialData }: { formId: string; i
                   rows={8}
                 />
                 <p className="text-xs text-muted-foreground">
-                  Available placeholders: {"{name}"}, {"{company}"}, {"{form_name}"}, {"{form_link}"}
+                  Available placeholders: {REMINDER_TAGS.map((t) => t.tag).join(", ")}
                 </p>
               </div>
 

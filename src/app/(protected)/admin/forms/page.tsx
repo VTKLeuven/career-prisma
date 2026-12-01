@@ -39,8 +39,13 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { MoreHorizontal, Plus, Trash2, Edit, FileText, Clock, Copy, Check, Power, Building2, RefreshCw, Hammer, Inbox, Folder as FolderIcon, X } from "lucide-react";
 import { useUser } from "@/providers/UserProvider";
-import type { FormSchema, FormField, CareerEvent } from "@/lib/schema";
+import type { FormSchema, FormField, CareerEvent, FormReminderSettings } from "@/lib/schema";
 import { isCompanyFormMetadata } from "@/lib/form-fields";
+import {
+  MAX_REMINDER_INTERVAL_WEEKS,
+  REMINDER_TAGS,
+  disabledReminderSettings,
+} from "@/lib/form-reminders";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { Checkbox } from "@/components/ui/checkbox";
 import { formatDateBE, formatDateTimeBE, utcToLocalDateTimeLocal, localDateTimeLocalToUtc } from "@/lib/date-utils";
@@ -62,6 +67,8 @@ type FormRow = {
   description: string;
   /** Section of the list this form is shown under; null means "No folder". */
   folder: string | null;
+  /** Automatic reminders (BR-65); fetchFormsAction() already parsed them. */
+  reminder_settings?: FormReminderSettings;
   is_active?: boolean;
   metadata?: {
     deadline?: string;
@@ -323,18 +330,26 @@ const FORM_COLUMNS: ColumnConfig<FormRow>[] = [
         { value: "disabled", label: "Disabled" },
       ],
     },
-    render: (form) =>
-      form.is_active === false ? (
-        <Badge variant="muted">
-          <span className="size-1.5 rounded-full bg-[#a1a1aa]" /> Disabled
-        </Badge>
-      ) : form.activeVersion ? (
-        <Badge variant="success">
-          <span className="size-1.5 rounded-full bg-[#16a34a]" /> Active · v{form.activeVersion.version_number}
-        </Badge>
-      ) : (
-        <Badge variant="warning">No active version</Badge>
-      ),
+    render: (form) => (
+      <div className="flex flex-wrap items-center gap-1">
+        {form.is_active === false ? (
+          <Badge variant="muted">
+            <span className="size-1.5 rounded-full bg-[#a1a1aa]" /> Disabled
+          </Badge>
+        ) : form.activeVersion ? (
+          <Badge variant="success">
+            <span className="size-1.5 rounded-full bg-[#16a34a]" /> Active · v{form.activeVersion.version_number}
+          </Badge>
+        ) : (
+          <Badge variant="warning">No active version</Badge>
+        )}
+        {form.reminder_settings?.enabled && (
+          <Badge variant="info" title="Automatic reminders to companies that have not filled it in">
+            Reminders · every {form.reminder_settings.interval_weeks} wk
+          </Badge>
+        )}
+      </div>
+    ),
   },
   {
     key: "deadline",
@@ -784,7 +799,10 @@ function CreateFormDialog() {
           </DialogDescription>
         </DialogHeader>
         <form onSubmit={handleSubmit} className="flex flex-col flex-1 min-h-0">
-          <div className="space-y-4 overflow-y-auto flex-1 min-h-0 pr-2">
+          {/* `relative` makes this the containing block of the hidden absolute inputs behind
+              Radix checkboxes/selects; without it they overflow DialogContent, which then
+              scrolls as well and slides the dialog into empty space. */}
+          <div className="relative space-y-4 overflow-y-auto flex-1 min-h-0 pr-2">
             <div className="space-y-2">
               <Label htmlFor="name">Form Name</Label>
               <Input
@@ -1210,6 +1228,11 @@ function EditFormDialog({
   );
   const [options, setOptions] = useState<Array<{ id: string; name: string; description?: string }>>([]);
   const [optionsLoading, setOptionsLoading] = useState(false);
+  const initialReminders = form.reminder_settings ?? disabledReminderSettings();
+  const [remindersEnabled, setRemindersEnabled] = useState(initialReminders.enabled);
+  const [reminderInterval, setReminderInterval] = useState(String(initialReminders.interval_weeks));
+  const [reminderSubject, setReminderSubject] = useState(initialReminders.subject);
+  const [reminderContent, setReminderContent] = useState(initialReminders.content);
 
   // Load events when dialog opens and event registration or company form is enabled
   useEffect(() => {
@@ -1281,6 +1304,11 @@ function EditFormDialog({
       setEventDate(form.metadata?.event_date ? utcToLocalDateTimeLocal(form.metadata.event_date as string) : '');
       setEventEndDate(form.metadata?.event_end_date ? utcToLocalDateTimeLocal(form.metadata.event_end_date as string) : '');
       setEventLocation((form.metadata?.event_location as string) || '');
+      const reminders = form.reminder_settings ?? disabledReminderSettings();
+      setRemindersEnabled(reminders.enabled);
+      setReminderInterval(String(reminders.interval_weeks));
+      setReminderSubject(reminders.subject);
+      setReminderContent(reminders.content);
     }
   }, [open, form]);
 
@@ -1291,6 +1319,21 @@ function EditFormDialog({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+
+    // Checked here as well as in updateFormAction, which refuses the same
+    // values but whose message does not survive a production build.
+    const intervalWeeks = Number(reminderInterval);
+    if (isCompanyForm && remindersEnabled) {
+      if (!Number.isInteger(intervalWeeks) || intervalWeeks < 1 || intervalWeeks > MAX_REMINDER_INTERVAL_WEEKS) {
+        toast.error(`Reminder interval must be a whole number of weeks from 1 to ${MAX_REMINDER_INTERVAL_WEEKS}.`);
+        return;
+      }
+      if (!reminderSubject.trim() || !reminderContent.trim()) {
+        toast.error("Automatic reminders need a subject and a message.");
+        return;
+      }
+    }
+
     setLoading(true);
 
     try {
@@ -1304,6 +1347,20 @@ function EditFormDialog({
         // while the type belongs to a version, so an older company version
         // may still use it; formDisplayName() ignores it for other types.
         ...(isCompanyForm ? { display_name: displayName } : {}),
+        // Per form, not per version (BR-65), and like display_name only sent
+        // for a company form. Switching reminders off keeps the template.
+        ...(isCompanyForm
+          ? {
+              reminder_settings: {
+                enabled: remindersEnabled,
+                interval_weeks: Number.isInteger(intervalWeeks) && intervalWeeks >= 1
+                  ? Math.min(intervalWeeks, MAX_REMINDER_INTERVAL_WEEKS)
+                  : initialReminders.interval_weeks,
+                subject: reminderSubject,
+                content: reminderContent,
+              },
+            }
+          : {}),
         slug,
         description,
         folder,
@@ -1446,7 +1503,10 @@ function EditFormDialog({
           </DialogDescription>
         </DialogHeader>
         <form onSubmit={handleSubmit} className="flex flex-col flex-1 min-h-0">
-          <div className="space-y-4 overflow-y-auto flex-1 min-h-0 pr-2">
+          {/* `relative` makes this the containing block of the hidden absolute inputs behind
+              Radix checkboxes/selects; without it they overflow DialogContent, which then
+              scrolls as well and slides the dialog into empty space. */}
+          <div className="relative space-y-4 overflow-y-auto flex-1 min-h-0 pr-2">
             <div className="space-y-2">
               <Label htmlFor="edit-name">Form Name</Label>
               <Input
@@ -1709,6 +1769,19 @@ function EditFormDialog({
                 )}
               </div>
             )}
+
+            {isCompanyForm && (
+              <AutomaticRemindersFields
+                enabled={remindersEnabled}
+                onEnabledChange={setRemindersEnabled}
+                interval={reminderInterval}
+                onIntervalChange={setReminderInterval}
+                subject={reminderSubject}
+                onSubjectChange={setReminderSubject}
+                content={reminderContent}
+                onContentChange={setReminderContent}
+              />
+            )}
           </div>
 
           <DialogFooter className="mt-4">
@@ -1722,6 +1795,100 @@ function EditFormDialog({
         </form>
       </DialogContent>
     </Dialog>
+  );
+}
+
+/**
+ * The Edit Form dialog's "Automatic reminders" section (BR-65). Stored per
+ * form in `forms.reminder_settings`, so it survives a new version; sent by
+ * the daily /api/cron/form-reminders.
+ */
+function AutomaticRemindersFields({
+  enabled,
+  onEnabledChange,
+  interval,
+  onIntervalChange,
+  subject,
+  onSubjectChange,
+  content,
+  onContentChange,
+}: {
+  enabled: boolean;
+  onEnabledChange: (enabled: boolean) => void;
+  interval: string;
+  onIntervalChange: (value: string) => void;
+  subject: string;
+  onSubjectChange: (value: string) => void;
+  content: string;
+  onContentChange: (value: string) => void;
+}) {
+  return (
+    <div className="space-y-4 p-4 bg-muted rounded-md border-t">
+      <h3 className="font-semibold text-sm">Automatic reminders</h3>
+      <div className="flex items-center space-x-2">
+        <Checkbox
+          id="edit-reminders-enabled"
+          checked={enabled}
+          onCheckedChange={(checked) => onEnabledChange(checked === true)}
+        />
+        <Label htmlFor="edit-reminders-enabled" className="font-normal cursor-pointer">
+          Email companies that have not filled this form in
+        </Label>
+      </div>
+      <p className="text-xs text-muted-foreground -mt-2">
+        Checked once a day. Goes to the companies of the event (with one of the selected options) that have no
+        response yet — the same list as &ldquo;Incomplete&rdquo; on the responses page — through their primary
+        contact, or every active or invited representative when none is set, with the company&rsquo;s salesperson in
+        cc. A company&rsquo;s first reminder waits until both this form and the company&rsquo;s sale are one interval
+        old; after that it is reminded every interval. Nothing is sent while the form is disabled.
+      </p>
+      {enabled && (
+        <>
+          <div className="space-y-2">
+            <Label htmlFor="edit-reminders-interval">Every N weeks</Label>
+            <Input
+              id="edit-reminders-interval"
+              type="number"
+              inputMode="numeric"
+              min={1}
+              max={MAX_REMINDER_INTERVAL_WEEKS}
+              step={1}
+              value={interval}
+              onChange={(e) => onIntervalChange(e.target.value)}
+              className="w-28"
+              required
+            />
+          </div>
+          <div className="space-y-2">
+            <Label htmlFor="edit-reminders-subject">Email Subject</Label>
+            <Input
+              id="edit-reminders-subject"
+              value={subject}
+              onChange={(e) => onSubjectChange(e.target.value)}
+              maxLength={255}
+              required
+            />
+          </div>
+          <div className="space-y-2">
+            <Label htmlFor="edit-reminders-content">Email Content</Label>
+            <Textarea
+              id="edit-reminders-content"
+              value={content}
+              onChange={(e) => onContentChange(e.target.value)}
+              rows={8}
+              required
+            />
+            <ul className="text-xs text-muted-foreground space-y-0.5">
+              {REMINDER_TAGS.map(({ tag, description }) => (
+                <li key={tag}>
+                  <code className="bg-background px-1 py-0.5 rounded">{tag}</code> — {description}
+                </li>
+              ))}
+            </ul>
+          </div>
+        </>
+      )}
+    </div>
   );
 }
 

@@ -176,8 +176,12 @@ function toCompanyWrite(payload: Partial<Company>): Record<string, unknown> {
  * company with five levels of nested expansion and filtered in JavaScript. The
  * relation is a plain join, so the database can answer it directly.
  */
-/** Companies that bought an option for this event, in the event's academic year. */
-async function attendingCompaniesWhere(eventId: string) {
+/**
+ * Companies that bought an option for this event, in the event's academic
+ * year. Also what lib/repos/forms.ts counts as "a company of the event" for
+ * form reminders, so the two lists cannot disagree.
+ */
+export async function attendingCompaniesWhere(eventId: string) {
   const event = await prisma.careerEvent.findUnique({
     where: { id: eventId },
     select: { academic_year_id: true },
@@ -320,12 +324,31 @@ export async function companyPrimaryContactRecipients(companyId: string): Promis
   }));
 }
 
+/**
+ * The email of each given company's assigned salesperson, keyed by company id
+ * (form reminders cc them, BR-65). Companies without a salesperson, or whose
+ * salesperson's account is not active or invited or has no address, are left
+ * out -- the same accounts automated company mail would skip.
+ */
+export async function companySalespersonEmails(companyIds: string[]): Promise<Map<string, string>> {
+  if (companyIds.length === 0) return new Map();
+  const companies = await prisma.company.findMany({
+    where: { id: { in: companyIds }, salesperson_id: { not: null } },
+    select: { id: true, salesperson: { select: { email: true, status: true } } },
+  });
+  const emails = new Map<string, string>();
+  for (const c of companies) {
+    if (c.salesperson && isMailableRep(c.salesperson)) emails.set(c.id, c.salesperson.email!.trim());
+  }
+  return emails;
+}
+
 /** setPrimaryContact() refusing a user; the message is safe to show. */
 export class PrimaryContactError extends Error {}
 
 /**
  * Makes `userId` the company's primary contact, or clears it with null so
- * mail goes to every active representative again. The only write path for
+ * mail goes to every active or invited representative again. The only write path for
  * `primary_contact_id` (toCompanyWrite() drops it): the user must be a
  * representative of this very company whose account can be mailed, and
  * anyone else is refused rather than quietly clearing the field.
