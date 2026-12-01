@@ -246,10 +246,13 @@ about, for companies (BR-67). It is separate from `masters.modules`, the
 curriculum list `/our-students` prints inline. Staff fill it in per master in
 `/admin/masters`; when set, `StudyDirectionInfoButton`
 (`src/components/StudyDirectionInfoButton.tsx`) shows an info button that opens
-it in a dialog — next to each master in `master-degrees` form fields
-(`FormFieldRenderer`, e.g. the company guide form; in single-choice mode only
-for the selected master) and beside each heading on `/our-students`. Masters
-without one show no button. The sanitising policy (allowed tags, `href` only,
+it in a dialog — next to each `master-degrees` form-field option that comes
+from `/api/masters` or, in by-faculty mode, `/api/faculties` (a master, or a
+faculty's master row, "Other" included; `FormFieldRenderer`, e.g. the company
+guide form; in single-choice mode only for the selected master) and beside each
+heading on `/our-students`. Legacy string options from the field's own
+`field.options` and faculty-only `fac:<id>` rows carry no description and so no
+button. Masters without one show no button. The sanitising policy (allowed tags, `href` only,
 links forced to a new tab) lives once in `src/lib/study-direction-description.ts`,
 a module with no `server-only` and no DOMPurify import so both sides share it.
 `/our-students` sanitises on the server and passes `htmlIsSanitised`; the form

@@ -4,7 +4,11 @@
 // Each caller brings its own DOMPurify (the server imports it; the client
 // loads it lazily), which keeps the library out of bundles that never need it.
 
-/** What the admin rich-text editor (StarterKit + links) can produce. Anything else is dropped rather than rendered. */
+/**
+ * A deliberate superset of what the admin rich-text editor emits today: it also allows harmless tags the narrowed
+ * editor no longer produces (`blockquote`, `code`, `pre`, `hr`), so text authored before that still renders.
+ * Anything else is dropped rather than rendered.
+ */
 export const STUDY_DIRECTION_DESCRIPTION_ALLOWED_TAGS = [
   "p", "br", "strong", "b", "em", "i", "u", "s",
   "ul", "ol", "li", "a", "blockquote", "code", "pre", "hr", "span",
