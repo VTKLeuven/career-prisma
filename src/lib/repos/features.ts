@@ -144,6 +144,11 @@ function toMasterWrite(payload: Record<string, any>): Record<string, unknown> {
     ...(payload.study_programme !== undefined
       ? { study_programme: payload.study_programme || null }
       : {}),
+    // Absent leaves the stored text alone; a cleared editor ("") stores null so
+    // the info button disappears rather than opening an empty dialog.
+    ...(payload.description !== undefined
+      ? { description: payload.description || null }
+      : {}),
   }
 }
 

@@ -401,15 +401,34 @@ async function main() {
 
   const masters = {};
   for (const spec of [
-    { name: "Computerwetenschappen", short_name: "CW", students: 320 },
-    { name: "Werktuigkunde", short_name: "WTK", students: 210 },
+    // `description` is placeholder dev text for the study-direction info
+    // button (BR-67); the real texts are entered by staff in /admin/masters.
+    {
+      name: "Computerwetenschappen",
+      short_name: "CW",
+      students: 320,
+      description:
+        "<p>Ingenieurs computerwetenschappen ontwerpen en bouwen <strong>software en softwaresystemen</strong>.</p>" +
+        "<ul><li>Artificiële intelligentie en machine learning</li><li>Gedistribueerde systemen en beveiliging</li><li>Mens-computerinteractie</li></ul>",
+    },
+    {
+      name: "Werktuigkunde",
+      short_name: "WTK",
+      students: 210,
+      description:
+        "<p>Werktuigkundigen ontwerpen <strong>machines, voertuigen en productieprocessen</strong>, van mechatronica tot energietechniek.</p>",
+    },
     { name: "Elektrotechniek", short_name: "ELT", students: 180 },
     { name: "Burgerlijke Bouwkunde", short_name: "BWK", students: 150 },
   ]) {
     masters[spec.short_name] = await findOrCreate(
       prisma.master,
       { short_name: spec.short_name },
-      { name: spec.name, students: spec.students },
+      {
+        name: spec.name,
+        students: spec.students,
+        ...(spec.description ? { description: spec.description } : {}),
+      },
     );
   }
   log(`1 faculty, ${Object.keys(masters).length} masters`);
@@ -1371,6 +1390,55 @@ async function main() {
   log(`${previous.name}: published, ${cvs.filter((c) => c.at < current.start).length} CVs (1 rejected, 1 withdrawn)`);
   log(`${current.name}: hidden, ${cvs.filter((c) => c.at >= current.start).length} CVs (4 pending)`);
   log("CV Book sold to TechnoBel (both years) and Aurora (last year)");
+
+  // -- Study-direction form ------------------------------------------------
+  // /forms/cv-book asks for one master in a dropdown. This form covers the
+  // other master-degrees layouts -- checkboxes, and checkboxes grouped by
+  // faculty ("Fac. X - Master") -- so the study-direction info button (BR-67)
+  // can be tried in each. No login needed.
+  console.log("\nStudy-direction form");
+  const studyForm = await findOrCreate(
+    prisma.form,
+    { slug: "study-directions" },
+    {
+      name: "Study directions",
+      description: "Which study directions are you recruiting from?",
+      is_active: true,
+      updated_at: now,
+    },
+  );
+  await findOrCreate(
+    prisma.formVersion,
+    { form_id: studyForm.id, version_number: 1 },
+    {
+      schema: {
+        fields: [
+          { id: "sd_company", name: "company", label: "Company", type: "text", required: false },
+          {
+            id: "sd_masters",
+            name: "masters",
+            label: "Masters (checkboxes)",
+            type: "master-degrees",
+            required: false,
+            masterDegreesMultiple: true,
+          },
+          {
+            id: "sd_by_faculty",
+            name: "masters_by_faculty",
+            label: "Masters by faculty (checkboxes)",
+            type: "master-degrees",
+            required: false,
+            masterDegreesMultiple: true,
+            masterDegreesIncludeFaculties: true,
+          },
+        ],
+      },
+      is_active: true,
+      metadata: {},
+      created_at: now,
+    },
+  );
+  log("/forms/study-directions: checkbox and by-faculty master-degrees fields");
 
   // -- Vacancies -----------------------------------------------------------
   console.log("\nVacancies");

@@ -358,6 +358,8 @@ export type Master = {
   logo: string;
   students?: number;
   modules?: string; // HTML content
+  /** HTML explaining the study direction; shown behind the info button on master-degrees fields and /our-students */
+  description?: string | null;
   /** vtk.be study programme (SSO enum value) this master matches; prefills master-degree fields for students */
   study_programme?: string | null;
 }

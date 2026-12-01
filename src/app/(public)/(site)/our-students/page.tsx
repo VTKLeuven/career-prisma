@@ -3,6 +3,8 @@ import type { Master } from "@/lib/schema"
 import { getFileUrl } from "@/components/Images"
 import DOMPurify from "isomorphic-dompurify"
 import { loadPublicMasters } from "@/lib/masters-data"
+import { StudyDirectionInfoButton } from "@/components/StudyDirectionInfoButton"
+import { sanitizeStudyDirectionDescription } from "@/lib/study-direction-description"
 
 export const metadata = { title: "Our students" }
 
@@ -13,6 +15,9 @@ export const dynamic = "force-dynamic"
  * /our-students: every master with its student numbers and modules. A server
  * component -- it used to render a spinner and fetch /api/masters from the
  * browser, and shipped DOMPurify to the browser to clean the modules.
+ * Descriptions for the info buttons are sanitised here too, with the shared
+ * policy, and passed as `htmlIsSanitised` -- that keeps DOMPurify out of this
+ * route's client bundle (StudyDirectionInfoButton only loads it on demand).
  */
 export default async function OurStudentsPage() {
   // Show all masters, but prioritize those with student data
@@ -126,9 +131,17 @@ export default async function OurStudentsPage() {
                             </div>
                           )}
                           <div>
-                            <h3 className="text-xl sm:text-2xl font-bold text-vtk-blue mb-1">
-                              {master.name.toUpperCase()}
-                            </h3>
+                            <div className="flex items-center gap-1 mb-1">
+                              <h3 className="text-xl sm:text-2xl font-bold text-vtk-blue">
+                                {master.name.toUpperCase()}
+                              </h3>
+                              {/* Renders nothing for a master without a description. */}
+                              <StudyDirectionInfoButton
+                                name={master.name}
+                                description={master.description ? sanitizeStudyDirectionDescription(DOMPurify, master.description) : null}
+                                htmlIsSanitised
+                              />
+                            </div>
                             {master.students && (
                               <p className="text-lg sm:text-xl font-semibold text-neutral-700">
                                 {master.students} students
