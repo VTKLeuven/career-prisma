@@ -11,7 +11,8 @@ import {
 
 /**
  * BR-24: a company's representatives get one mail when the company gains
- * access to the vacancy platform.
+ * access to the vacancy platform -- only its primary contact when one is set
+ * (BR-66, companyPrimaryContactRecipients() in lib/repos/company.ts).
  *
  * What triggers it is deliberately narrow: an admin recording a sale that
  * carries the `vacancies` grant -- a new sale, or a cancelled one sold again
@@ -81,9 +82,9 @@ async function notifyVacancyAccess({ companyId, academicYearId }: NonNullable<Va
 }
 
 /**
- * Mails the company's representatives after the response is sent, so a slow
- * or retrying SMTP server never holds up the admin who recorded the sale, and
- * a failed mail never fails the sale. Call it with what createOptionSale() /
+ * Mails the company (its primary contact, else its representatives) after the
+ * response is sent, so a slow or retrying SMTP server never holds up the admin
+ * who recorded the sale, and a failed mail never fails the sale. Call it with what createOptionSale() /
  * createSubOptionSale() returned; null is a no-op.
  */
 export function scheduleVacancyAccessNotification(trigger: VacancyAccessTrigger): void {

@@ -1,6 +1,7 @@
 import "server-only";
 
 import { prisma } from "@/lib/prisma";
+import { companyPrimaryContactRecipients, type CompanyMailRecipient } from "@/lib/repos/company";
 
 /**
  * Bookkeeping for the "your company can now post vacancies" mail (BR-24).
@@ -21,7 +22,7 @@ export async function subOptionsGrantVacancies(subOptionIds: number[]): Promise<
 export type VacancyAccessClaim = {
   companyName: string;
   academicYearName: string;
-  recipients: { email: string; first_name: string | null; last_name: string | null }[];
+  recipients: CompanyMailRecipient[];
   /** The timestamp this claim wrote, and the one it replaced -- for releaseVacancyAccessNotification(). */
   claimedAt: Date;
   previous: Date | null;
@@ -66,19 +67,14 @@ export async function claimVacancyAccessNotification(
   });
   if (claimed.count === 0) return null;
 
-  // Representatives whose account is live or waiting on its invitation -- the
-  // same two statuses the password-reset mail serves.
-  const recipients = await prisma.user.findMany({
-    where: { company_id: companyId, status: { in: ["active", "invited"] }, email: { not: null } },
-    select: { email: true, first_name: true, last_name: true },
-  });
+  // The company's primary contact if it has one (BR-66), else every
+  // representative whose account is live or waiting on its invitation.
+  const recipients = await companyPrimaryContactRecipients(companyId);
 
   return {
     companyName: company.name ?? "",
     academicYearName: year.name ?? "",
-    recipients: recipients
-      .filter((r): r is typeof r & { email: string } => Boolean(r.email?.trim()))
-      .map((r) => ({ email: r.email.trim(), first_name: r.first_name, last_name: r.last_name })),
+    recipients,
     claimedAt: now,
     previous: company.vacancy_access_notified_at,
   };

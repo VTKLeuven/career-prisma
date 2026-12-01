@@ -1,6 +1,6 @@
 // app/actions/companies.ts
 "use server";
-import { listCompanies, getCompanyById, createCompany, updateCompany, getCompaniesForEvent } from "@/lib/repos/company";
+import { listCompanies, getCompanyById, createCompany, updateCompany, getCompaniesForEvent, setPrimaryContact, PrimaryContactError } from "@/lib/repos/company";
 import { createRep, updateRep, waitForApproval, deleteUser, fetchPendingApprovalRequests, findUserByEmail, userEmailExists, setUserCompany, setUserStatusAndRole, getUserContact, getCompanyUserRequest, setCompanyUserRequestStatus, type PendingApprovalRequest } from "@/lib/repos/users";
 import { Company, CompanyRep, type UserSummary } from "@/lib/schema";
 import { sendEmail } from "@/lib/email";
@@ -68,6 +68,7 @@ export async function fetchCompaniesAction() {
     sub_option_history: c.sub_option_history ?? [],
     category: c.category ?? [],
     representatives: c.representatives ?? [],
+    primary_contact_id: c.primary_contact_id ?? null,
   }));
 }
 
@@ -715,6 +716,41 @@ export async function updateCompanyAction(
       );
   const res = await updateCompany(id, allowed);
   return res as Company | null;
+}
+
+type PrimaryContactResult = { success: true; company: Company } | { success: false; error: string };
+
+/** setPrimaryContact(), with its refusals turned into a message for the form. */
+async function savePrimaryContact(companyId: string, userId: string | null): Promise<PrimaryContactResult> {
+  try {
+    return { success: true, company: await setPrimaryContact(companyId, userId || null) };
+  } catch (error) {
+    if (error instanceof PrimaryContactError) return { success: false, error: error.message };
+    console.error("[savePrimaryContact]", error);
+    return { success: false, error: "The primary contact could not be saved." };
+  }
+}
+
+/**
+ * Admin: picks the representative a company's automated mail goes to, or
+ * clears it (null) so every active representative is mailed again (BR-66).
+ */
+export async function setCompanyPrimaryContactAction(companyId: string, userId: string | null): Promise<PrimaryContactResult> {
+  await requireAdminUser();
+  return savePrimaryContact(companyId, userId);
+}
+
+/**
+ * A company user picks their own company's primary contact, or clears it.
+ * The company comes from the session, never the caller, so a rep can only
+ * ever change their own company -- and setPrimaryContact() only accepts that
+ * company's representatives.
+ */
+export async function setOwnCompanyPrimaryContactAction(userId: string | null): Promise<PrimaryContactResult> {
+  const user = await getUserFromCookies();
+  const companyId = user?.company?.id;
+  if (!companyId) throw new Error("Unauthorized");
+  return savePrimaryContact(companyId, userId);
 }
 
 export async function uploadCompanyLogo(file: File) {

@@ -404,6 +404,8 @@ export function toPublicCompany<T>(company: T): T {
     // Internal bookkeeping for the vacancy-access mail (BR-24): says when the
     // company bought the vacancy platform, which is nobody else's business.
     vacancy_access_notified_at: _vacancyAccessNotifiedAt,
+    // Which rep gets the company's mail (BR-66) is internal too.
+    primary_contact_id: _primaryContactId,
     short_description,
     long_description,
     ...rest

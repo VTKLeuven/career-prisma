@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { fetchCompanyByIdAction, fetchCompaniesWithSubOptionsAction, createCompanyAction, updateCompanyAction, createCompanyRepAction, addOptionToCompanyAction, removeOptionFromCompanyAction, addSubOptionToCompanyAction, removeSubOptionFromCompanyAction, addSubOptionToCompanyOnlyAction, removeSubOptionFromCompanyOnlyAction, removeUserFromCompanyAction, processCompaniesCSVAction, resendInviteAction, fetchCompanyOptionsDebugAction } from "@/app/actions/companies";
+import { fetchCompanyByIdAction, fetchCompaniesWithSubOptionsAction, createCompanyAction, updateCompanyAction, setCompanyPrimaryContactAction, createCompanyRepAction, addOptionToCompanyAction, removeOptionFromCompanyAction, addSubOptionToCompanyAction, removeSubOptionFromCompanyAction, addSubOptionToCompanyOnlyAction, removeSubOptionFromCompanyOnlyAction, removeUserFromCompanyAction, processCompaniesCSVAction, resendInviteAction, fetchCompanyOptionsDebugAction } from "@/app/actions/companies";
 import { fetchEventsAction } from "@/app/actions/events";
 import { listSubOptionsAction, listEventOptionsAction } from "@/app/actions/career-options";
 import { ChevronLeft, ExternalLink, Loader2, MoreHorizontal, Package, Pencil, Upload, Users, X } from "lucide-react";
@@ -84,6 +84,8 @@ type CompanyRow = Pick<Company, "id" | "name" | "VAT" | "address" | "address_cit
   sub_option_history?: NonNullable<Company["sub_option_history"]>;
   /** `salesperson` is the display name; this is the id the edit form saves. */
   salesperson_id?: string | null;
+  /** The rep automated mail goes to; null mails every active rep (BR-66). */
+  primary_contact_id?: string | null;
   /** Names of the masters the company targets, for the Masters filter. */
   master_names?: string[];
 };
@@ -305,6 +307,7 @@ function toCompanyRows({ companies: rows, allSubOptions }: CompaniesData): Compa
     master_names: masterNamesOf(r),
     salesperson: r.salesperson ?? "",
     salesperson_id: (r as { salesperson_id?: string | null }).salesperson_id ?? null,
+    primary_contact_id: r.primary_contact_id ?? null,
     status: r.status ?? "",
     representatives: (r.representatives ?? []).map((rep) => ({ ...rep })) as Partial<CompanyRep>[],
     sub_options: resolveCompanySubOptions(r, allSubOptions ?? []),
@@ -2735,7 +2738,9 @@ function EditCompanyDialog({ company, salespersons, masters, onClose, onSaved }:
   // The table row is a summary; the forms need the whole company.
   const [full, setFull] = React.useState<Company | null>(null);
   const [loadError, setLoadError] = React.useState<string | null>(null);
-  const [form, setForm] = React.useState({ status: "draft", salesperson: "" });
+  const [form, setForm] = React.useState({ status: "draft", salesperson: "", primaryContact: NO_PRIMARY_CONTACT });
+  // The primary contact as saved, so a save only writes it when it changed.
+  const [savedPrimaryContact, setSavedPrimaryContact] = React.useState(NO_PRIMARY_CONTACT);
   const [saving, setSaving] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
   const changed = React.useRef(false);
@@ -2748,10 +2753,16 @@ function EditCompanyDialog({ company, salespersons, masters, onClose, onSaved }:
     setLoadError(null);
     setError(null);
     changed.current = false;
+    // A primary contact archived since is no longer mailed; show "None".
+    const primaryContact = mailableReps(company).some((rep) => rep.id === company.primary_contact_id)
+      ? company.primary_contact_id!
+      : NO_PRIMARY_CONTACT;
+    setSavedPrimaryContact(primaryContact);
     setForm({
       status: company.status || "draft",
       // company.salesperson is the display name; the form needs the id.
       salesperson: company.salesperson_id ?? "",
+      primaryContact,
     });
     fetchCompanyByIdAction(company.id)
       .then((loaded) => {
@@ -2791,6 +2802,17 @@ function EditCompanyDialog({ company, salespersons, masters, onClose, onSaved }:
         ...(form.salesperson ? { salesperson: form.salesperson } : {}),
       } as Partial<Company>);
       changed.current = true;
+      if (form.primaryContact !== savedPrimaryContact) {
+        const result = await setCompanyPrimaryContactAction(
+          company.id,
+          form.primaryContact === NO_PRIMARY_CONTACT ? null : form.primaryContact
+        );
+        if (!result.success) {
+          setError(result.error);
+          return;
+        }
+        setSavedPrimaryContact(form.primaryContact);
+      }
       toast.success("Saved.");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to update company");
@@ -2856,6 +2878,21 @@ function EditCompanyDialog({ company, salespersons, masters, onClose, onSaved }:
                   </SelectContent>
                 </Select>
               </div>
+              <div className="flex flex-col gap-2">
+                <Label htmlFor="edit-primary-contact">Primary contact</Label>
+                <Select value={form.primaryContact} onValueChange={(v) => setForm((p) => ({ ...p, primaryContact: v }))}>
+                  <SelectTrigger id="edit-primary-contact" className="w-full"><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value={NO_PRIMARY_CONTACT}>None — mail all representatives</SelectItem>
+                    {company ? mailableReps(company).map((rep) => (
+                      <SelectItem key={rep.id} value={rep.id!}>{repLabel(rep)}</SelectItem>
+                    )) : null}
+                  </SelectContent>
+                </Select>
+                <p className="text-xs text-muted-foreground">
+                  Form reminders and other automated mail for this company go to this person only.
+                </p>
+              </div>
               {error ? <p className="text-sm text-destructive">{error}</p> : null}
               <div>
                 <Button type="submit" disabled={saving}>{saving ? "Saving..." : "Save changes"}</Button>
@@ -2885,6 +2922,25 @@ function EditCompanyDialog({ company, salespersons, masters, onClose, onSaved }:
 /** ------------------------------------------------------------------
  * Helpers
  * ------------------------------------------------------------------ */
+
+/** The Select value for "no primary contact": Radix rejects an empty value. */
+const NO_PRIMARY_CONTACT = "none";
+
+/**
+ * Representatives who can be the primary contact: the account is active or
+ * invited and has an address, as setPrimaryContact() requires.
+ */
+function mailableReps(company: CompanyRow): Partial<CompanyRep>[] {
+  return (company.representatives ?? []).filter(
+    (rep) => rep.id && (rep.status === "active" || rep.status === "invited") && rep.email?.trim()
+  );
+}
+
+function repLabel(rep: Partial<CompanyRep>): string {
+  const name = `${rep.first_name ?? ""} ${rep.last_name ?? ""}`.trim();
+  return name ? `${name} (${rep.email})` : rep.email ?? "";
+}
+
 function formatAddress(r: Company) {
   const parts = [
     r.address_street && `${r.address_street} ${r.address_number ?? ""}`.trim(),

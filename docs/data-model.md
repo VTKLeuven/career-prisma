@@ -95,6 +95,37 @@ before a QR mailing. No admin action and no cron job is needed.
   Both password columns are argon2id.
 - `CompanyUserRequest` — company reps awaiting admin approval.
 
+### Company mail: the primary contact
+
+`companies.primary_contact_id` names the one representative VTK's automated
+mail for that company goes to (BR-66). **Null means "mail every active
+representative"** — what happened before the column existed, and still the
+default. An admin sets it on the Admin tab of a company's edit panel in
+`/admin/companies`; a company's own users set it on
+`/dashboard/settings/users`, for their own company only (the action takes the
+company from the session). Both go through `setPrimaryContact()` in
+`src/lib/repos/company.ts`, the only write path — `toCompanyWrite()` drops the
+field — which refuses a user of another company, or one who is not active or
+invited or has no address, instead of quietly clearing it.
+
+Readers ask `companyPrimaryContactRecipients()` (or, for a list already
+loaded, `primaryContactOf()`): the primary contact when it is set and still an
+active or invited rep of the company with an address, else every such rep. A
+primary contact archived or moved to another company since is therefore
+ignored rather than mailed; the column is only cleared by an edit or when the
+user row is deleted (`ON DELETE SET NULL`). Today two mails follow it:
+
+- **Form reminders** — `/api/admin/forms/<id>/reminder-recipients` offers only
+  the primary contact for a company that has one; for the others it lists
+  every representative as before (that list has never filtered on status).
+- **Vacancy access mail** — see the vacancy platform below.
+
+The rest is left alone because it is addressed to one person by its nature:
+invites and password resets go to that account, form confirmations to the
+address typed into the form, vacancy inquiries to the vacancy's
+`contact_email`, and CV-book and company-page requests go to the company's
+VTK salesperson, not to the company.
+
 ## Company-facing products
 
 - `CvBook` / `CvBookScreening` / `CvBookFavourite` — students upload CVs,
@@ -155,8 +186,9 @@ before a QR mailing. No admin action and no cron job is needed.
     (`EDITABLE_VACANCY_FIELDS`), because the repo turns any key into a column
     write.
   - **Access mail.** When an admin records a sale carrying the `vacancies`
-    grant — a new sale, or a cancelled one sold again — every active or invited
-    representative of the company gets one mail
+    grant — a new sale, or a cancelled one sold again — the company's primary
+    contact, or with none every active or invited representative (see
+    "Company mail" under People), gets one mail
     (`lib/vacancy-access-notification.ts`, sent after the response through
     `sendEmail()`, so the dev site and SMTP-less local builds only log it).
     `companies.vacancy_access_notified_at` limits it to one per company per
