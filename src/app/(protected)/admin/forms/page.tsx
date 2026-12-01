@@ -799,7 +799,10 @@ function CreateFormDialog() {
           </DialogDescription>
         </DialogHeader>
         <form onSubmit={handleSubmit} className="flex flex-col flex-1 min-h-0">
-          <div className="space-y-4 overflow-y-auto flex-1 min-h-0 pr-2">
+          {/* `relative` makes this the containing block of the hidden absolute inputs behind
+              Radix checkboxes/selects; without it they overflow DialogContent, which then
+              scrolls as well and slides the dialog into empty space. */}
+          <div className="relative space-y-4 overflow-y-auto flex-1 min-h-0 pr-2">
             <div className="space-y-2">
               <Label htmlFor="name">Form Name</Label>
               <Input
@@ -1500,7 +1503,10 @@ function EditFormDialog({
           </DialogDescription>
         </DialogHeader>
         <form onSubmit={handleSubmit} className="flex flex-col flex-1 min-h-0">
-          <div className="space-y-4 overflow-y-auto flex-1 min-h-0 pr-2">
+          {/* `relative` makes this the containing block of the hidden absolute inputs behind
+              Radix checkboxes/selects; without it they overflow DialogContent, which then
+              scrolls as well and slides the dialog into empty space. */}
+          <div className="relative space-y-4 overflow-y-auto flex-1 min-h-0 pr-2">
             <div className="space-y-2">
               <Label htmlFor="edit-name">Form Name</Label>
               <Input
