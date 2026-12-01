@@ -7,7 +7,7 @@ import {
   type EmailTaskResult,
 } from "@/lib/email-job-manager";
 import { getFormVersionWithForm } from "@/lib/repos/forms";
-import { listCompanyNames } from "@/lib/repos/company";
+import { companySalespersonEmails, listCompanyNames } from "@/lib/repos/company";
 import { listUserContacts } from "@/lib/repos/users";
 import { formDisplayName } from "@/lib/form-fields";
 import { buildReminderEmail, companyFormUrl, weeksOpen } from "@/lib/form-reminders";
@@ -75,6 +75,9 @@ export async function POST(
     const companyMap = new Map(
       companies.map((c: any) => [c.id, c.name])
     );
+    // Each mail copies the company's assigned salesperson, as the automatic
+    // reminders do (api/cron/form-reminders).
+    const salespeople = await companySalespersonEmails(companyIds as string[]);
 
     const repIds = recipients.map((r: any) => r.repId);
     const representatives = await listUserContacts(repIds);
@@ -98,6 +101,7 @@ export async function POST(
 
       // Capture for closure
       const repEmail = rep.email;
+      const salespersonEmail = salespeople.get(recipient.companyId);
       const repName =
         [rep.first_name, rep.last_name].filter(Boolean).join(" ") || "there";
 
@@ -116,6 +120,7 @@ export async function POST(
 
         await sendEmail({
           to: repEmail,
+          ...(salespersonEmail && { cc: [salespersonEmail] }),
           subject: email.subject,
           html: email.html,
         });

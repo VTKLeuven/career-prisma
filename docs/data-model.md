@@ -291,11 +291,24 @@ still computed separately, client-side, by `loadCompanyStats()` in
   is listed as incomplete and reminded.
 
 `GET /api/cron/form-reminders` (see [architecture.md](architecture.md#background-work))
-then sends to each such company whose `sent_at` is missing or at least
-`interval_weeks` old (`selectDueCompanies()`, with twelve hours of slack so a
-daily run a few minutes early does not slip a day), one mail per recipient
-from `companyPrimaryContactRecipients()`. Enabling reminders therefore mails
-every company still missing on the next daily run. The template's tags are
+then sends to each such company that is due (`selectDueCompanies()`, with
+twelve hours of slack so a daily run a few minutes early does not slip a day):
+one never reminded once both the form and the company are `interval_weeks`
+old -- the form from its **active version's creation**, the company from its
+`assigned_at`, the creation date of the sale that put it on the list (its
+first sold sale linked to the event or, when the version names options, of
+one of them, whichever is later; sales keep no "sold at") -- and one reminded
+before once its `sent_at` is `interval_weeks` old. A company added three
+weeks after the form opened is thus first reminded `interval_weeks` after it
+was added, and activating a new version restarts the wait for companies not
+yet reminded. Manual reminders do not wait. One mail per recipient
+from `companyPrimaryContactRecipients()`, each with the company's assigned
+salesperson (`companies.salesperson_id`, when their account is active or
+invited) in cc (`companySalespersonEmails()`); the manual reminders cc them
+the same way. A company reminded through several representatives therefore
+gives its salesperson one copy per representative. Enabling reminders on a
+form that has been open a while therefore mails every company still missing
+whose sale is old enough on the next daily run. The template's tags are
 `{company}`, `{name}`, `{form_name}` (the display name), `{weeks_open}` —
 whole weeks since the **active version was created**, as there is no
 publication date — and `{form_link}`, the "Complete Form" button (the plain

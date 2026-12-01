@@ -8,7 +8,7 @@ import {
   selectDueCompanies,
   weeksOpen,
 } from "@/lib/form-reminders";
-import { companyPrimaryContactRecipients } from "@/lib/repos/company";
+import { companyPrimaryContactRecipients, companySalespersonEmails } from "@/lib/repos/company";
 import {
   claimFormReminderSend,
   listCompaniesMissingFormResponse,
@@ -27,7 +27,7 @@ type FormSummary = {
   intervalWeeks: number;
   /** Companies that have not filled the form in. */
   missing: number;
-  /** Of those, the ones whose last reminder is at least an interval old. */
+  /** Of those, the ones due a reminder now (selectDueCompanies()). */
   due: number;
   /** Why the form was skipped as a whole, if it was. */
   skipped?: string;
@@ -36,6 +36,8 @@ type FormSummary = {
     companyId: string;
     companyName: string | null;
     to: string[];
+    /** The company's assigned salesperson, copied on every mail. */
+    cc: string[];
     subject: string;
     html: string;
   } | null;
@@ -45,11 +47,14 @@ type FormSummary = {
  * Daily: automatic reminders for company forms (BR-65). For every enabled
  * form with `reminder_settings.enabled`, mails the companies of its event that
  * still have not filled it in -- listCompaniesMissingFormResponse(), the
- * query the responses page's manual reminder dialog uses too -- and whose last
- * automatic reminder (`form_reminder_sends`) is at least `interval_weeks` old.
+ * query the responses page's manual reminder dialog uses too -- and that are
+ * due: never reminded, once both the form (its active version) and the
+ * company's sale are `interval_weeks` old; reminded before, once the last
+ * automatic reminder (`form_reminder_sends`) is (selectDueCompanies()).
  * Each company is mailed through its primary contact, or every active or
- * invited representative when it has none (BR-66); a company with nobody to
- * mail is skipped and counted, and tried again on the next run.
+ * invited representative when it has none (BR-66), with the company's
+ * assigned salesperson in cc; a company with nobody to mail is skipped and
+ * counted, and tried again on the next run.
  *
  * Must be called once a day by the external scheduler with
  * `Authorization: Bearer $CRON_SECRET`; the interval is counted in days, so
@@ -136,13 +141,14 @@ export async function GET(request: NextRequest) {
           continue;
         }
         const lastSent = await listFormReminderSends(form.id);
-        const due = selectDueCompanies(missing, lastSent, settings.interval_weeks, now);
+        const formOpenedAt = form.activeVersion.created_at ?? form.created_at;
+        const due = selectDueCompanies(missing, lastSent, settings.interval_weeks, formOpenedAt, now);
         summary.missing = missing.length;
         summary.due = due.length;
         counts.due += due.length;
 
         const formUrl = companyFormUrl(String(metadata.event_id), form.slug);
-        const formWeeksOpen = weeksOpen(form.activeVersion.created_at ?? form.created_at, now);
+        const formWeeksOpen = weeksOpen(formOpenedAt, now);
         const render = (companyName: string, rep: { first_name: string | null; last_name: string | null }) =>
           buildReminderEmail(settings, {
             name: [rep.first_name, rep.last_name].filter(Boolean).join(" ") || "there",
@@ -151,6 +157,12 @@ export async function GET(request: NextRequest) {
             form_url: formUrl,
             weeks_open: formWeeksOpen,
           });
+
+        const salespeople = await companySalespersonEmails(due.map((c) => c.id));
+        const ccFor = (companyId: string) => {
+          const email = salespeople.get(companyId);
+          return email ? [email] : [];
+        };
 
         if (dryRun) {
           const first = due[0];
@@ -164,6 +176,7 @@ export async function GET(request: NextRequest) {
             companyId: first.id,
             companyName: first.name,
             to: recipients.map((r) => r.email),
+            cc: ccFor(first.id),
             subject: email.subject,
             html: email.html,
           };
@@ -183,11 +196,12 @@ export async function GET(request: NextRequest) {
             continue;
           }
 
+          const cc = ccFor(company.id);
           let sent = 0;
           for (const rep of recipients) {
             const email = render(company.name ?? "", rep);
             try {
-              await sendEmail({ to: rep.email, subject: email.subject, html: email.html });
+              await sendEmail({ to: rep.email, cc, subject: email.subject, html: email.html });
               sent++;
             } catch (err) {
               counts.failedEmails++;

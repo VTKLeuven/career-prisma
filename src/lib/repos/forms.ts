@@ -2142,7 +2142,19 @@ export async function getFormSlug(formId: string): Promise<string | null> {
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** A company that still has to fill a company form in. */
-export type CompanyMissingFormResponse = { id: string; name: string | null };
+export type CompanyMissingFormResponse = {
+  id: string;
+  name: string | null;
+  /**
+   * When the company came to have to fill the form in: the creation date of
+   * its first sold sale linked to the event or, when the version names
+   * options, of its first sale of one of them, whichever is later. Sales keep
+   * no "sold at", so a sale created earlier and sold later counts from its
+   * creation. Null only if no such sale has a date. The automatic reminders
+   * wait for it (firstReminderDueFrom()).
+   */
+  assigned_at: Date | null;
+};
 
 /**
  * The companies that must fill in the company form `formVersionId` belongs to
@@ -2199,7 +2211,7 @@ export async function listCompaniesMissingFormResponse(
   const attending = await attendingCompaniesWhere(eventId);
   const academicYearId = attending.companyCareerEventOptions.some.academic_year_id;
 
-  return prisma.company.findMany({
+  const rows = await prisma.company.findMany({
     where: {
       AND: [
         attending,
@@ -2213,8 +2225,46 @@ export async function listCompaniesMissingFormResponse(
         { formResponses: { none: { AND: [NOT_ARCHIVED, { formVersion: completedVersions }] } } },
       ],
     },
-    select: { id: true, name: true },
+    select: {
+      id: true,
+      name: true,
+      // The sales behind both conditions above, for assigned_at.
+      companyCareerEventOptions: {
+        where: {
+          academic_year_id: academicYearId,
+          status: "sold",
+          OR: [
+            { careerEventOption: { careerEventOptionEvents: { some: { career_event_id: eventId } } } },
+            ...(optionIds.length > 0 ? [{ career_event_option_id: { in: optionIds } }] : []),
+          ],
+        },
+        select: {
+          date_created: true,
+          career_event_option_id: true,
+          careerEventOption: {
+            select: { careerEventOptionEvents: { where: { career_event_id: eventId }, select: { career_event_id: true }, take: 1 } },
+          },
+        },
+      },
+    },
     orderBy: { name: "asc" },
+  });
+
+  const earliest = (dates: Date[]) =>
+    dates.length > 0 ? new Date(Math.min(...dates.map((d) => d.getTime()))) : null;
+  return rows.map(({ companyCareerEventOptions: sales, ...company }) => {
+    const attendingSince = earliest(
+      sales.filter((s) => s.careerEventOption.careerEventOptionEvents.length > 0).map((s) => s.date_created)
+    );
+    const optionSince =
+      optionIds.length > 0
+        ? earliest(sales.filter((s) => optionIds.includes(s.career_event_option_id)).map((s) => s.date_created))
+        : attendingSince;
+    const assigned_at =
+      attendingSince && optionSince
+        ? new Date(Math.max(attendingSince.getTime(), optionSince.getTime()))
+        : attendingSince ?? optionSince;
+    return { ...company, assigned_at };
   });
 }
 

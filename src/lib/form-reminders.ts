@@ -259,23 +259,64 @@ const WEEK_MS = 7 * DAY_MS;
  */
 const REMINDER_SCHEDULE_SLACK_MS = 12 * 60 * 60 * 1000;
 
-/** Whether a company last reminded at `lastSentAt` (null: never) is due again. */
-export function isReminderDue(lastSentAt: Date | null | undefined, intervalWeeks: number, now: Date = new Date()): boolean {
-  if (!lastSentAt) return true;
-  return now.getTime() - lastSentAt.getTime() >= intervalWeeks * WEEK_MS - REMINDER_SCHEDULE_SLACK_MS;
+/** Whether `since` is at least `intervalWeeks` old, give or take the slack. */
+function intervalPassed(since: Date, intervalWeeks: number, now: Date): boolean {
+  return now.getTime() - since.getTime() >= intervalWeeks * WEEK_MS - REMINDER_SCHEDULE_SLACK_MS;
+}
+
+/**
+ * When a company's first automatic reminder starts counting: the later of the
+ * form opening (its active version's creation, as for `{weeks_open}`) and the
+ * company coming to have to fill it in (`assigned_at`). Null when neither is
+ * known.
+ */
+export function firstReminderDueFrom(
+  formOpenedAt: Date | null | undefined,
+  assignedAt: Date | null | undefined
+): Date | null {
+  const times = [formOpenedAt, assignedAt]
+    .filter((d): d is Date => d instanceof Date && Number.isFinite(d.getTime()))
+    .map((d) => d.getTime());
+  return times.length > 0 ? new Date(Math.max(...times)) : null;
+}
+
+/**
+ * Whether a company is due an automatic reminder. Never reminded: once both
+ * the form and the company's sale are `intervalWeeks` old
+ * (firstReminderDueFrom(); due at once if neither date is known). After that:
+ * `intervalWeeks` after the last reminder.
+ */
+export function isReminderDue(
+  lastSentAt: Date | null | undefined,
+  firstDueFrom: Date | null,
+  intervalWeeks: number,
+  now: Date = new Date()
+): boolean {
+  if (lastSentAt) return intervalPassed(lastSentAt, intervalWeeks, now);
+  return !firstDueFrom || intervalPassed(firstDueFrom, intervalWeeks, now);
 }
 
 /**
  * Of the companies that still have not filled the form in, those due a
- * reminder now: never reminded, or last reminded at least `intervalWeeks` ago.
+ * reminder now (isReminderDue()): a first one only once the form opened at
+ * `formOpenedAt` and the company's `assigned_at` are both `intervalWeeks`
+ * old, a later one `intervalWeeks` after the last.
  */
-export function selectDueCompanies<C extends { id: string }>(
+export function selectDueCompanies<C extends { id: string; assigned_at: Date | null }>(
   missing: C[],
   lastSentByCompany: Map<string, Date>,
   intervalWeeks: number,
+  formOpenedAt: Date | null,
   now: Date = new Date()
 ): C[] {
-  return missing.filter((company) => isReminderDue(lastSentByCompany.get(company.id), intervalWeeks, now));
+  return missing.filter((company) =>
+    isReminderDue(
+      lastSentByCompany.get(company.id),
+      firstReminderDueFrom(formOpenedAt, company.assigned_at),
+      intervalWeeks,
+      now
+    )
+  );
 }
 
 /**

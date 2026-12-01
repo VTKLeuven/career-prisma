@@ -324,6 +324,25 @@ export async function companyPrimaryContactRecipients(companyId: string): Promis
   }));
 }
 
+/**
+ * The email of each given company's assigned salesperson, keyed by company id
+ * (form reminders cc them, BR-65). Companies without a salesperson, or whose
+ * salesperson's account is not active or invited or has no address, are left
+ * out -- the same accounts automated company mail would skip.
+ */
+export async function companySalespersonEmails(companyIds: string[]): Promise<Map<string, string>> {
+  if (companyIds.length === 0) return new Map();
+  const companies = await prisma.company.findMany({
+    where: { id: { in: companyIds }, salesperson_id: { not: null } },
+    select: { id: true, salesperson: { select: { email: true, status: true } } },
+  });
+  const emails = new Map<string, string>();
+  for (const c of companies) {
+    if (c.salesperson && isMailableRep(c.salesperson)) emails.set(c.id, c.salesperson.email!.trim());
+  }
+  return emails;
+}
+
 /** setPrimaryContact() refusing a user; the message is safe to show. */
 export class PrimaryContactError extends Error {}
 

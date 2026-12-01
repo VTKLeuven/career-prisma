@@ -1838,8 +1838,9 @@ function AutomaticRemindersFields({
       <p className="text-xs text-muted-foreground -mt-2">
         Checked once a day. Goes to the companies of the event (with one of the selected options) that have no
         response yet — the same list as &ldquo;Incomplete&rdquo; on the responses page — through their primary
-        contact, or every active or invited representative when none is set. Companies never reminded before get the
-        first one on the next daily run. Nothing is sent while the form is disabled.
+        contact, or every active or invited representative when none is set, with the company&rsquo;s salesperson in
+        cc. A company&rsquo;s first reminder waits until both this form and the company&rsquo;s sale are one interval
+        old; after that it is reminded every interval. Nothing is sent while the form is disabled.
       </p>
       {enabled && (
         <>
