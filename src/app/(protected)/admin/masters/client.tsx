@@ -77,6 +77,12 @@ export default function MastersClient({ initialMasters }: { initialMasters: Mast
         type: "richtext",
         help: "Optional formatted description of the modules.",
       },
+      {
+        name: "description",
+        label: "Description (info button)",
+        type: "richtext",
+        help: "What this study direction is about, for companies. Shown behind the info button next to this master on the company guide form (Master Degrees questions) and on the Our students page. Leave empty to hide the button.",
+      },
     ],
     actions: {
       create: createMasterAction,

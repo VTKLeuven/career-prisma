@@ -18,9 +18,11 @@ import type { FormField } from "@/lib/schema";
 import { studyFieldOptions } from "@/lib/form-fields";
 import { fileMatchesAllowedTypes } from "@/lib/utils/file-types";
 import { toast } from "sonner";
+import { StudyDirectionInfoButton } from "@/components/StudyDirectionInfoButton";
 
-type MasterOption = { value: string; label: string };
-type Master = { id: string; name: string };
+/** `infoName` / `description` feed the study-direction info button; faculty-only and legacy options have neither. */
+type MasterOption = { value: string; label: string; infoName?: string; description?: string | null };
+type Master = { id: string; name: string; description?: string | null };
 type FacultyItem = { id: string; name: string; masters?: Array<{ master_id: Master | string | null } | Master>; faculty_master?: unknown[]; faculty_masters?: unknown[] };
 
 /** Normalize for matching: trim, collapse spaces, lowercase, strip content in brackets () [] {} */
@@ -41,7 +43,12 @@ function buildMasterDegreeOptions(
 ): MasterOption[] {
   if (!includeFaculties || !faculties || faculties.length === 0) {
     // Master ids are Int columns; Select values and stored answers are strings.
-    return masters.map((m) => ({ value: String(m.id), label: m.name ?? "" }));
+    return masters.map((m) => ({
+      value: String(m.id),
+      label: m.name ?? "",
+      infoName: m.name ?? "",
+      description: m.description ?? null,
+    }));
   }
   // Sort: faculties with masters first, then those without, "Other" always last
   const sortedFaculties = [...faculties].sort((a, b) => {
@@ -84,9 +91,14 @@ function buildMasterDegreeOptions(
       });
     } else {
       for (const m of resolvedMasters) {
+        // A faculty's nested master may be a trimmed object; the /api/masters row has the description.
+        const description =
+          m.description ?? masters.find((full) => String(full.id) === String(m.id))?.description ?? null;
         options.push({
           value: `fac:${faculty.id}:${m.id}`,
           label: isOther ? `${facultyName} - ${m.name}` : `Fac. ${facultyName} - ${m.name}`,
+          infoName: m.name,
+          description,
         });
       }
     }
@@ -256,6 +268,8 @@ function MasterDegreesField({
               <Label htmlFor={`${field.id}-${index}`} className="text-sm font-normal cursor-pointer">
                 {opt.label}
               </Label>
+              {/* Outside the Label, so opening the info never toggles the checkbox. */}
+              <StudyDirectionInfoButton name={opt.infoName ?? opt.label} description={opt.description} />
             </div>
           );
         })}
@@ -274,28 +288,40 @@ function MasterDegreesField({
         ? matchingOption.value
         : strValue;
 
+  // One info button for the chosen option; none until something is selected.
+  const selectedOption = selectValue ? options.find((o) => o.value === selectValue) : undefined;
+
   return (
-    <Select
-      value={selectValue}
-      onValueChange={(v) => onChange(v === EMPTY_SENTINEL ? "" : v)}
-      required={field.required}
-      disabled={disabled}
-    >
-      <SelectTrigger id={field.id} className={inputClassName}>
-        <SelectValue placeholder={field.placeholder || "Select a master degree"} />
-      </SelectTrigger>
-      <SelectContent>
-        {hasEmpty && <SelectItem value={EMPTY_SENTINEL}>(Empty)</SelectItem>}
-        {options.map((opt) => (
-          <SelectItem key={opt.value} value={opt.value}>
-            {opt.label}
-          </SelectItem>
-        ))}
-        {strValue && !options.some((o) => o.value === strValue) && (
-          <SelectItem value={strValue}>{strValue}</SelectItem>
-        )}
-      </SelectContent>
-    </Select>
+    <div className="flex items-center gap-1">
+      <Select
+        value={selectValue}
+        onValueChange={(v) => onChange(v === EMPTY_SENTINEL ? "" : v)}
+        required={field.required}
+        disabled={disabled}
+      >
+        {/* min-w-0 lets a long name shrink beside the info button instead of overflowing. */}
+        <SelectTrigger id={field.id} className={`min-w-0 ${inputClassName}`}>
+          <SelectValue placeholder={field.placeholder || "Select a master degree"} />
+        </SelectTrigger>
+        <SelectContent>
+          {hasEmpty && <SelectItem value={EMPTY_SENTINEL}>(Empty)</SelectItem>}
+          {options.map((opt) => (
+            <SelectItem key={opt.value} value={opt.value}>
+              {opt.label}
+            </SelectItem>
+          ))}
+          {strValue && !options.some((o) => o.value === strValue) && (
+            <SelectItem value={strValue}>{strValue}</SelectItem>
+          )}
+        </SelectContent>
+      </Select>
+      {selectedOption && (
+        <StudyDirectionInfoButton
+          name={selectedOption.infoName ?? selectedOption.label}
+          description={selectedOption.description}
+        />
+      )}
+    </div>
   );
 }
 
