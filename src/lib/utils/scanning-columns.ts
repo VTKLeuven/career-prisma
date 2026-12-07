@@ -8,6 +8,12 @@ export type ScanningColumns = {
   faculty?: string;
   master?: string;
   year_of_study?: string;
+  /** Name fields; when unset the name is guessed from the field names (see getAttendeeName). */
+  first_name?: string;
+  last_name?: string;
+  full_name?: string;
+  /** E-mail shown on scans; unset = the form's `email` answer, else the account e-mail. */
+  email?: string;
 };
 
 /** Extract a display string from a form field value (handles objects, arrays, etc.) */

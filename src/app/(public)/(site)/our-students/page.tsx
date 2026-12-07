@@ -132,7 +132,7 @@ export default async function OurStudentsPage() {
                           )}
                           <div>
                             <div className="flex items-center gap-1 mb-1">
-                              <h3 className="text-xl sm:text-2xl font-bold text-vtk-blue">
+                              <h3 className="min-w-0 text-xl sm:text-2xl font-bold text-vtk-blue max-md:text-base max-md:wrap-anywhere">
                                 {master.name.toUpperCase()}
                               </h3>
                               {/* Renders nothing for a master without a description. */}

@@ -36,6 +36,8 @@ export type NavItem = {
 /** Shared look of every sidebar row (Dopl: 28px, 13px medium, 10px radius). */
 export const navRowClass = cn(
   "group/nav flex h-7 w-full min-w-0 items-center gap-2.5 rounded-[10px] px-2.5 text-left text-[13px] font-medium text-sidebar-foreground",
+  // Below md the sidebar is a sheet on a phone: rows become 44px tap targets.
+  "max-md:h-11",
   "outline-none transition-colors duration-100 focus-visible:ring-2 focus-visible:ring-sidebar-ring",
   "[&>svg]:size-4 [&>svg]:shrink-0 [&>svg]:text-[#3f3f46]",
   "hover:bg-[#f0f0f2]"
@@ -87,9 +89,6 @@ function NavMainItem({ item, storageKey }: { item: NavItem; storageKey: string }
   const hasWarningInSubItems = item.items?.some(subItem => subItem.hasWarning) ?? false
   const subBadgeTotal = item.items?.reduce((sum, s) => sum + (s.badge ?? 0), 0) ?? 0
 
-  // Events: label navigates to dashboard, only arrow toggles collapsible
-  const isEventsItem = item.title === "Events" && item.url === "/dashboard"
-
   // A group the user opened or closed by hand stays that way across pages; the
   // group of the current page is always opened so the active row is visible.
   useEffect(() => {
@@ -136,38 +135,17 @@ function NavMainItem({ item, storageKey }: { item: NavItem; storageKey: string }
   return (
     <Collapsible asChild open={isOpen} onOpenChange={onOpenChange}>
       <li>
-        {isEventsItem ? (
-          <div className={cn(navRowClass, "gap-0 p-0")}>
-            <Link
-              href={item.url}
-              onClick={closeMobile}
-              className="flex h-full min-w-0 flex-1 items-center gap-2.5 px-2.5 [&>svg]:size-4 [&>svg]:shrink-0 [&>svg]:text-[#3f3f46]"
-            >
-              {item.icon && <item.icon />}
-              <span className="truncate">{item.title}</span>
-              {hasWarningInSubItems && !isOpen && <WarningIcon />}
-            </Link>
-            <CollapsibleTrigger asChild>
-              <button
-                type="button"
-                className="flex h-7 w-[34px] shrink-0 items-center justify-center rounded-[8px] hover:bg-black/5"
-                aria-label={isOpen ? "Collapse Events" : "Expand Events"}
-              >
-                {chevron}
-              </button>
-            </CollapsibleTrigger>
-          </div>
-        ) : (
-          <CollapsibleTrigger asChild>
-            <button type="button" className={navRowClass}>
-              {item.icon && <item.icon />}
-              <span className="truncate">{item.title}</span>
-              {hasWarningInSubItems && !isOpen && <WarningIcon />}
-              {!isOpen && subBadgeTotal > 0 && <CountBadge count={subBadgeTotal} />}
-              {chevron}
-            </button>
-          </CollapsibleTrigger>
-        )}
+        {/* The whole row opens and closes the group, Events included (its
+            overview page is the group's first item). */}
+        <CollapsibleTrigger asChild>
+          <button type="button" className={navRowClass}>
+            {item.icon && <item.icon />}
+            <span className="truncate">{item.title}</span>
+            {hasWarningInSubItems && !isOpen && <WarningIcon />}
+            {!isOpen && subBadgeTotal > 0 && <CountBadge count={subBadgeTotal} />}
+            {chevron}
+          </button>
+        </CollapsibleTrigger>
         <CollapsibleContent className="data-[state=closed]:animate-collapsible-up data-[state=open]:animate-collapsible-down overflow-hidden">
           <ul className="relative mt-0.5 mb-1 ml-[17px] flex flex-col gap-px border-l border-[#e2e2e5] pl-2">
             {item.items.map((subItem) => (

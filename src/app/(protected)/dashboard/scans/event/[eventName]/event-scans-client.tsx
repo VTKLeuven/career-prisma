@@ -33,6 +33,8 @@ import { slugifyEventName, CSV_UTF8_BOM } from "@/lib/utils/slugify";
 import { Input } from "@/components/ui/input";
 import { getScanningDisplayValues, hasScanningColumns, type ScanningColumns } from "@/lib/utils/scanning-columns";
 import { toast } from "sonner";
+import { EmailText } from "@/components/email-text";
+import { getAttendeeEmail, getAttendeeName } from "@/lib/utils/attendee-name";
 
 export type AttendantScan = {
   id: string;
@@ -62,15 +64,10 @@ export type AttendantScan = {
   };
 };
 
+// The name fields an admin picked for the form (Scanning columns), else a guess; see getAttendeeName.
 function getDisplayName(scan: AttendantScan): string {
-  const data = scan.form_response_id.data;
-  const firstName = (data.firstname as string) || (data.name as string) || "";
-  const lastName = (data.lastname as string) || (data.surname as string) || "";
-  const formName = `${firstName} ${lastName}`.trim();
-  if (formName && formName !== "Unknown") return formName;
-  const studentFullName = (data._student_full_name as string) || "";
-  if (studentFullName) return studentFullName;
-  return "Unknown";
+  const response = scan.form_response_id;
+  return getAttendeeName(response.data, null, response.form_version_id?.metadata?.scanning_columns) || "Unknown";
 }
 
 /** The company's scans at one event; the page loads them on the server. */
@@ -159,7 +156,7 @@ export function EventScansClient({ eventName, initialScans }: { eventName: strin
     const dataRows = scans.map(scan => {
       const response = scan.form_response_id;
       const displayName = getDisplayName(scan);
-      const email = (response.data.email as string) || (response.data._student_email as string) || "";
+      const email = getAttendeeEmail(response.data, response.form_version_id?.metadata?.scanning_columns);
       const scannedBy = typeof scan.scanned_by === 'object'
         ? scan.scanned_by.name || scan.scanned_by.email
         : 'Unknown';
@@ -206,10 +203,8 @@ export function EventScansClient({ eventName, initialScans }: { eventName: strin
     if (!q.trim()) return true;
     const lower = q.trim().toLowerCase();
     const data = scan.form_response_id.data;
-    const firstName = (data.firstname as string) || (data.name as string) || "";
-    const lastName = (data.lastname as string) || (data.surname as string) || "";
-    const name = `${firstName} ${lastName}`.trim();
-    const email = (data.email as string) || "";
+    const name = getDisplayName(scan);
+    const email = getAttendeeEmail(data, scan.form_response_id.form_version_id?.metadata?.scanning_columns);
     const studentFullName = (data._student_full_name as string) || "";
     const studentEmail = (data._student_email as string) || "";
     const studentUsername = (data._student_username as string) || "";
@@ -310,7 +305,7 @@ export function EventScansClient({ eventName, initialScans }: { eventName: strin
               {filteredScans.map((scan) => {
                 const response = scan.form_response_id;
                 const displayName = getDisplayName(scan);
-                const email = (response.data.email as string) || "";
+                const email = getAttendeeEmail(response.data, response.form_version_id?.metadata?.scanning_columns);
                 const scanCols = getScanningDisplayValues(
                   response.data,
                   response.form_version_id?.metadata?.scanning_columns
@@ -322,27 +317,27 @@ export function EventScansClient({ eventName, initialScans }: { eventName: strin
                 return (
                   <div
                     key={scan.id}
-                    className="flex min-h-[180px] flex-col rounded-lg border border-border bg-card p-4 shadow-sm"
+                    className="@container flex min-h-[180px] flex-col rounded-lg border border-border bg-card p-4 shadow-sm"
                   >
-                    <div className="flex items-start justify-between gap-2">
+                    <div className="flex items-start justify-between gap-2 @max-sm:flex-col @max-sm:gap-1">
                       <div className="min-w-0 flex-1">
                         <p className="font-semibold text-foreground">{displayName}</p>
                         {email ? (
                           <a
                             href={`mailto:${email}`}
-                            className="text-sm text-muted-foreground hover:text-foreground hover:underline break-all"
+                            className="text-sm text-muted-foreground hover:text-foreground hover:underline wrap-anywhere"
                           >
-                            {email}
+                            <EmailText email={email} />
                           </a>
                         ) : (
                           <span className="text-sm text-muted-foreground">—</span>
                         )}
                       </div>
-                      <div className="flex shrink-0 gap-1">
+                      <div className="flex shrink-0 gap-1 md:@max-sm:-ml-2 max-md:-mb-2 max-md:-ml-3 max-md:gap-0">
                         <Button
                           variant="ghost"
                           size="icon"
-                          className="h-8 w-8"
+                          className="h-8 w-8 max-md:size-11"
                           title={scan.liked ? "Remove from favourites" : "Add to favourites"}
                           onClick={() => handleToggleFavourite(scan.id, scan.liked)}
                         >
@@ -353,7 +348,7 @@ export function EventScansClient({ eventName, initialScans }: { eventName: strin
                         <Button
                           variant="ghost"
                           size="icon"
-                          className="h-8 w-8"
+                          className="h-8 w-8 max-md:size-11"
                           title="Edit comment"
                           onClick={() => {
                             setCommentEditScanId(scan.id);
@@ -365,7 +360,7 @@ export function EventScansClient({ eventName, initialScans }: { eventName: strin
                         <Button
                           variant="ghost"
                           size="icon"
-                          className="h-8 w-8"
+                          className="h-8 w-8 max-md:size-11"
                           title="Delete scan"
                           onClick={() => setDeletingScanId(scan.id)}
                         >
@@ -386,7 +381,7 @@ export function EventScansClient({ eventName, initialScans }: { eventName: strin
                         Scanned {formatDateTimeBE(scan.scanned_at)} by {scannedBy}
                       </p>
                       <Collapsible className="group/collapsible w-full">
-                      <CollapsibleTrigger className="flex h-7 w-full cursor-pointer items-center justify-between rounded-md px-0 text-left text-xs text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring">
+                      <CollapsibleTrigger className="flex h-7 max-md:h-11 w-full cursor-pointer items-center justify-between rounded-md px-0 text-left text-xs text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring">
                         <span>Comment</span>
                         <ChevronDown className="h-4 w-4 shrink-0 transition-transform duration-200 group-data-[state=open]/collapsible:rotate-180" />
                       </CollapsibleTrigger>
