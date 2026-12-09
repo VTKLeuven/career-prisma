@@ -95,7 +95,9 @@ export function buildMasterDegreeOptionsForForm(
       }
     }
   }
-  return options;
+  // Same rule as the form dropdown: the first option per value wins (callers `find`, so results are unchanged).
+  const seenValues = new Set<string>();
+  return options.filter((o) => (seenValues.has(o.value) ? false : (seenValues.add(o.value), true)));
 }
 
 function extractItemString(item: unknown): string | null {

@@ -103,7 +103,19 @@ function buildMasterDegreeOptions(
       }
     }
   }
-  return options;
+  return dedupeByValue(options);
+}
+
+/** First option per `value` wins: two options with one value are indistinguishable and collide as React keys. */
+function dedupeByValue(options: MasterOption[]): MasterOption[] {
+  const seen = new Set<string>();
+  return options.filter((o) => (seen.has(o.value) ? false : (seen.add(o.value), true)));
+}
+
+/** The master part of a DB label: "Fac. X - Nanoscience" -> "Nanoscience"; a label without " - " is returned as is. */
+function masterNamePart(label: string): string {
+  const i = label.lastIndexOf(" - ");
+  return i === -1 ? label : label.slice(i + 3);
 }
 
 function MasterDegreesField({
@@ -161,10 +173,16 @@ function MasterDegreesField({
   if (includeFaculties && !hasFacFormatFromApi && legacyOpts.some((o) => /^fac\.\s/i.test(o.trim()))) {
     options = legacyOpts.map((o) => ({ value: o, label: o }));
   } else {
-    const seenNormalized = new Set(options.map((o) => normalizeForMatch(o.label)));
+    // A legacy string is dropped when it names an option already listed: its full
+    // label, or the master part of "Fac. X - <master>" (BR-69: "Nanoscience" twice).
+    // Only legacy strings are dropped; two DB rows with one name both stay listed.
+    const seenNormalized = new Set(
+      options.flatMap((o) => [normalizeForMatch(o.label), normalizeForMatch(masterNamePart(o.label))])
+    );
+    const seenValues = new Set(options.map((o) => o.value));
     for (const leg of legacyOpts) {
       const norm = normalizeForMatch(leg);
-      if (!seenNormalized.has(norm)) {
+      if (!seenNormalized.has(norm) && !seenValues.has(leg)) {
         options = [...options, { value: leg, label: leg }];
         seenNormalized.add(norm);
       }
