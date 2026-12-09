@@ -1,5 +1,5 @@
 import { getUserFromCookies } from "@/lib/auth-server";
-import { fetchFormResponsesPageAction, fetchFormWithVersionsAction, initializeAttendantUuidsAction } from "@/app/actions/forms";
+import { fetchCompanyFormCompletionStatsAction, fetchFormResponsesPageAction, fetchFormWithVersionsAction, initializeAttendantUuidsAction } from "@/app/actions/forms";
 import { fetchFacultiesAction } from "@/app/actions/features";
 import { loadPublicMasters } from "@/lib/masters-data";
 import { normalizeFaculties } from "@/lib/utils/master-degree-options";
@@ -29,9 +29,14 @@ export default async function FormResponsesPage({ params }: { params: Promise<{ 
   const versions = (formWithVersions?.versions ?? []) as FormVersion[];
 
   const hasMasterDegrees = versions.some((v) => v.schema?.fields?.some((f) => f.type === "master-degrees"));
-  const [masters, faculties] = hasMasterDegrees
-    ? await Promise.all([loadPublicMasters(), fetchFacultiesAction()])
-    : [[], []];
+  // The company completion cards of the opening view (all versions), counted
+  // on the version linked to an event, as the client does when the view changes.
+  const statsVersion = versions.find((v) => v.metadata?.is_company_form && v.metadata?.event_id);
+  const [mastersAndFaculties, companyStats] = await Promise.all([
+    hasMasterDegrees ? Promise.all([loadPublicMasters(), fetchFacultiesAction()]) : null,
+    statsVersion ? fetchCompanyFormCompletionStatsAction({ formId }, String(statsVersion.id)).catch(() => null) : null,
+  ]);
+  const [masters, faculties] = mastersAndFaculties ?? [[], []];
 
   return (
     <FormResponsesClient
@@ -47,6 +52,7 @@ export default async function FormResponsesPage({ params }: { params: Promise<{ 
         },
         masters,
         faculties: normalizeFaculties(faculties ?? []) ?? [],
+        companyStats,
       }}
     />
   );

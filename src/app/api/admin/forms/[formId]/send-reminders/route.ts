@@ -75,8 +75,8 @@ export async function POST(
     const companyMap = new Map(
       companies.map((c: any) => [c.id, c.name])
     );
-    // Each mail copies the company's assigned salesperson, as the automatic
-    // reminders do (api/cron/form-reminders).
+    // Each mail copies the company's assigned salesperson and makes them the
+    // Reply-To, as the automatic reminders do (api/cron/form-reminders).
     const salespeople = await companySalespersonEmails(companyIds as string[]);
 
     const repIds = recipients.map((r: any) => r.repId);
@@ -120,7 +120,7 @@ export async function POST(
 
         await sendEmail({
           to: repEmail,
-          ...(salespersonEmail && { cc: [salespersonEmail] }),
+          ...(salespersonEmail && { cc: [salespersonEmail], replyTo: salespersonEmail }),
           subject: email.subject,
           html: email.html,
         });

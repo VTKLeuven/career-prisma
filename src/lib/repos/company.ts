@@ -216,6 +216,49 @@ export async function getCompaniesForEvent(eventId: string, _usePublic = false) 
 }
 
 /**
+ * The company picker on a company form (/forms/company/<event>/<slug>) for a
+ * visitor who is not signed in as a rep: the companies getCompaniesForEvent()
+ * returns, by id and name only, and whether each holds one of the form's
+ * `optionIds` this event's year (true for all when it names none). The page
+ * used to download every company with the full COMPANY_INCLUDE for this, and
+ * then the chosen company again to check its options.
+ */
+export async function listCompanyChoicesForEvent(
+  eventId: string,
+  optionIds: string[]
+): Promise<Array<{ id: string; name: string; eligible: boolean }>> {
+  try {
+    const attending = await attendingCompaniesWhere(eventId);
+    const academicYearId = attending.companyCareerEventOptions.some.academic_year_id;
+    // Option ids are stored as typed by the form editor; a non-uuid could
+    // never match and would make Postgres reject the whole query.
+    const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    const validOptionIds = optionIds.filter((id) => uuid.test(id));
+    const rows = await prisma.company.findMany({
+      where: attending,
+      select: {
+        id: true,
+        name: true,
+        companyCareerEventOptions: {
+          where: { academic_year_id: academicYearId, status: "sold", career_event_option_id: { in: validOptionIds } },
+          select: { id: true },
+          take: 1,
+        },
+      },
+      orderBy: { name: "asc" },
+    });
+    return rows.map((row) => ({
+      id: row.id,
+      name: row.name ?? "",
+      eligible: optionIds.length === 0 || row.companyCareerEventOptions.length > 0,
+    }));
+  } catch (error) {
+    console.error("[listCompanyChoicesForEvent] Error listing companies for event:", error);
+    return [];
+  }
+}
+
+/**
  * The companies getCompaniesForEvent() returns, in the same order, as public
  * CompanyCards for the event page's "Explore companies" grid. That endpoint
  * used to send the full public company -- every relation loaded, both
