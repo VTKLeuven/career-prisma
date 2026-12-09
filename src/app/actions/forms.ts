@@ -33,7 +33,14 @@ import { parseReminderSettings, validateReminderSettings } from "@/lib/form-remi
 import { after } from "next/server";
 import { revalidatePath } from "next/cache";
 import { loadStudentStudy } from "@/lib/student-study";
-import { formDisplayName, studyPrefillForFields, type PrefillFaculty } from "@/lib/form-fields";
+import {
+  fieldDisplayLabel,
+  formDisplayName,
+  isUrlFieldType,
+  normalizeUrlAnswer,
+  studyPrefillForFields,
+  type PrefillFaculty,
+} from "@/lib/form-fields";
 import { setEventRegistrationLink } from "@/lib/repos/event-page";
 import { formPath } from "@/lib/site-path";
 
@@ -571,6 +578,18 @@ export async function submitFormResponseAction(data: {
     // Extract company/submitter info from data if present (for company forms)
     // Do this before the try block so formData is available for email extraction later
     const { _company_id, _submitter_first_name, _submitter_last_name, _submitter_email, ...formData } = data.data;
+
+    // URL answers (BR-71): store them with a scheme so the responses view and
+    // exports get a working link, and refuse anything that is not an http(s)
+    // link (javascript:, data:, ...). The client does the same; this is the
+    // check a hand-made request cannot skip. The LinkedIn-profile shape stays
+    // a client-side check, as it was.
+    for (const field of formVersion.schema?.fields ?? []) {
+      if (!isUrlFieldType(field.type) || !formData[field.name]) continue;
+      const result = normalizeUrlAnswer(formData[field.name]);
+      if (!result.ok) throw new Error(`${fieldDisplayLabel(field)}: ${result.error}`);
+      formData[field.name] = result.value;
+    }
     if (isCompanyForm) {
       const { getUserFromCookies } = await import("@/lib/auth-server");
       const user = await getUserFromCookies();

@@ -18,7 +18,7 @@ import { formatDateTimeBE } from "@/lib/date-utils";
 import { getFileUrl } from "@/components/Images";
 import NextImage from "next/image";
 import { FormFieldRenderer } from "@/components/FormFieldRenderer";
-import { fieldDisplayLabel, formDisplayName } from "@/lib/form-fields";
+import { fieldDisplayLabel, formDisplayName, validateLinkedInAnswer } from "@/lib/form-fields";
 import { userFacingFormSubmitErrorMessage } from "@/lib/form-submit-errors";
 import type { Company, CareerEvent } from "@/lib/schema";
 import { fetchSessionCheck } from "@/lib/session-client"
@@ -422,7 +422,7 @@ export default function CompanyFormPage() {
   const validateForm = () => {
     const newErrors: Record<string, string> = {};
     
-    if (!form) return false;
+    if (!form) return null;
 
     // If not logged in, require company selection and submitter info
     if (!authCompanyId) {
@@ -442,6 +442,7 @@ export default function CompanyFormPage() {
       }
     }
 
+    let normalized = formData;
     form.activeVersion.schema.fields.forEach((field) => {
       if (field.required) {
         const value = formData[field.name];
@@ -461,23 +462,29 @@ export default function CompanyFormPage() {
         }
       }
 
-      // Validate LinkedIn profile URL format
-      if (field.type === "linkedin") {
-        const value = formData[field.name] as string;
-        if (value && !/^https?:\/\/(www\.)?linkedin\.com\/in\/[\w-]+\/?(\?.*)?$/i.test(value.trim())) {
-          newErrors[field.name] = `${fieldDisplayLabel(field)} must be a valid LinkedIn profile URL (e.g. https://linkedin.com/in/username)`;
+      // LinkedIn profile URL: add a missing https:// (BR-71), then check the shape
+      if (field.type === "linkedin" && formData[field.name]) {
+        const result = validateLinkedInAnswer(field, formData[field.name]);
+        if (!result.ok) {
+          newErrors[field.name] = result.error;
+        } else if (result.value !== formData[field.name]) {
+          normalized = { ...normalized, [field.name]: result.value };
         }
       }
     });
 
     setErrors(newErrors);
-    return Object.keys(newErrors).length === 0;
+    if (Object.keys(newErrors).length > 0) return null;
+    // Show the corrected links in the form as well as submitting them.
+    if (normalized !== formData) setFormData(normalized);
+    return normalized;
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
 
-    if (!form || !validateForm()) {
+    const validData = validateForm();
+    if (!form || !validData) {
       return;
     }
 
@@ -495,7 +502,7 @@ export default function CompanyFormPage() {
     setSubmitting(true);
     try {
       // Prepare submission data (without company/submitter info - those go as separate params)
-      const submissionData = { ...formData };
+      const submissionData = { ...validData };
 
       // Extract first and last name from logged-in user name or form fields
       let firstName: string | undefined;
