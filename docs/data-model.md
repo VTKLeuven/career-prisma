@@ -225,7 +225,19 @@ VTK salesperson, not to the company.
   not the SSO enum value, so answers read like any other select in the
   responses table, the CSV export and the CV book. `study-programme` is a
   retired field type: the builder no longer offers it, but it still renders
-  for forms that already had it. **Duplicate** in the admin forms list
+  for forms that already had it. An `information` field (BR-70) asks
+  nothing: it is text for the people filling in the form, with links. Its
+  content is HTML from the builder's rich-text editor, kept in the field's
+  existing `description` (its `label` is an optional heading), so it needs no
+  column of its own. It is rendered through the same DOMPurify policy as a
+  master's description (`lib/study-direction-description.ts`: harmless tags
+  and `href` only, unsafe URLs such as `javascript:` dropped, links open in a
+  new tab) by `FormInformationText`, which also turns http(s) addresses left
+  as plain text into links. It is never required and stores no
+  answer, and `answerFields()` / `isInformationField()` in
+  `src/lib/form-fields.ts` keep it out of the responses table, the CSV export,
+  the response editor and the CV book, floorplan and scanning-column pickers;
+  use them wherever a new screen lists a form's answers. **Duplicate** in the admin forms list
   (`duplicateForm()`) copies the form row and every version, never the
   responses; the copy is disabled, named "<name> (copy)" / "(copy 2)" … with
   slug `<slug>-copy` / `-copy-2` …. The version active on the source stays

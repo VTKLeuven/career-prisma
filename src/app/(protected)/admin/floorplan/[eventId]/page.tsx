@@ -7,6 +7,7 @@ import { fetchFloorplanEditorAction, fetchBoothsForFloorplanAction, updateFloorp
 import { fetchCompanyIdsMatchingFormFieldOptionAction, fetchCompanyFormFieldValuesAction } from "@/app/actions/forms"
 import type { CareerEventPage, Booth, Company } from '@/lib/schema'
 import type { FormField } from '@/lib/schema'
+import { answerFields } from '@/lib/form-fields'
 import { Button } from "@/components/ui/button"
 import { ArrowLeft, X, Filter, Download, Upload, Type, GraduationCap, Building2 } from "lucide-react"
 import { Label } from "@/components/ui/label"
@@ -163,7 +164,7 @@ export default function AdminFloorplanPage() {
   const getDisplayFieldsForForm = (formId: string) => {
     const form = eventForms.find(f => f.id === formId)
     if (!form?.activeVersion?.schema?.fields) return []
-    return form.activeVersion.schema.fields.filter(f => f.type !== "file")
+    return answerFields(form.activeVersion.schema.fields).filter(f => f.type !== "file")
   }
 
   const getMasterDegreesFieldsForForm = (formId: string) => {

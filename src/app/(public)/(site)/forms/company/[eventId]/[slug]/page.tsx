@@ -18,7 +18,7 @@ import { formatDateTimeBE } from "@/lib/date-utils";
 import { getFileUrl } from "@/components/Images";
 import NextImage from "next/image";
 import { FormFieldRenderer } from "@/components/FormFieldRenderer";
-import { fieldDisplayLabel, formDisplayName } from "@/lib/form-fields";
+import { fieldDisplayLabel, formDisplayName, isInformationField } from "@/lib/form-fields";
 import { userFacingFormSubmitErrorMessage } from "@/lib/form-submit-errors";
 import type { Company, CareerEvent } from "@/lib/schema";
 import { fetchSessionCheck } from "@/lib/session-client"
@@ -443,7 +443,8 @@ export default function CompanyFormPage() {
     }
 
     form.activeVersion.schema.fields.forEach((field) => {
-      if (field.required) {
+      // An information block has no answer, so it can never be missing.
+      if (field.required && !isInformationField(field)) {
         const value = formData[field.name];
         if (!value || (Array.isArray(value) && value.length === 0)) {
           newErrors[field.name] = `${fieldDisplayLabel(field)} is required`;
@@ -897,7 +898,7 @@ export default function CompanyFormPage() {
               return rows.map((row, rowIndex) => (
                 // A row of untitled inputs continues the titled field above it
                 // ("Representative names" → one input per name), so pull it closer.
-                <div key={`row-${rowIndex}`} className={`grid grid-cols-1 md:grid-cols-12 gap-4 ${rowIndex > 0 && row.every((f) => !f.label) ? "-mt-4" : ""}`}>
+                <div key={`row-${rowIndex}`} className={`grid grid-cols-1 md:grid-cols-12 gap-4 ${rowIndex > 0 && row.every((f) => !f.label && !isInformationField(f)) ? "-mt-4" : ""}`}>
                   {row.map((field) => {
                     const layout = field.layout || 'full';
                     const imageUrl = field.image ? getFileUrl(field.image) : null;
@@ -905,12 +906,14 @@ export default function CompanyFormPage() {
                     return (
                       <div key={field.id} className={`space-y-2 ${getColSpanClass(layout)}`}>
                         {field.label && (
-                          <Label htmlFor={field.id}>
+                          // An information block has no input for its title to label.
+                          <Label htmlFor={isInformationField(field) ? undefined : field.id}>
                             {field.label}
-                            {field.required && <span className="text-destructive ml-1">*</span>}
+                            {field.required && !isInformationField(field) && <span className="text-destructive ml-1">*</span>}
                           </Label>
                         )}
-                        {field.description && (
+                        {/* An information block shows its description itself, as rich text. */}
+                        {field.description && !isInformationField(field) && (
                           <p className="text-sm text-muted-foreground">{field.description}</p>
                         )}
                         {imageUrl && (

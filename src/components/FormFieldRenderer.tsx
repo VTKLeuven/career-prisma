@@ -19,6 +19,7 @@ import { studyFieldOptions } from "@/lib/form-fields";
 import { fileMatchesAllowedTypes } from "@/lib/utils/file-types";
 import { toast } from "sonner";
 import { StudyDirectionInfoButton } from "@/components/StudyDirectionInfoButton";
+import { FormInformationText } from "@/components/FormInformationText";
 
 /** `infoName` / `description` feed the study-direction info button; faculty-only and legacy options have neither. */
 type MasterOption = { value: string; label: string; infoName?: string; description?: string | null };
@@ -598,6 +599,11 @@ export function FormFieldRenderer({
           disabled={disabled}
         />
       );
+
+    case "information":
+      // Not a question: the field's content is its rich-text description, and
+      // there is no input, so no value is ever set for it.
+      return <FormInformationText html={field.description} />;
 
     case "study-programme":
     case "study-year":
