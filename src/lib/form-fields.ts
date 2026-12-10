@@ -116,6 +116,22 @@ export function validateLinkedInAnswer(
 }
 
 /**
+ * Whether a field is an information block (BR-70): text, with links, that the
+ * people filling in the form read -- not a question. It collects no answer, so
+ * it is never required and is left out of every list of answers: the
+ * responses table, the CSV export, the response editor and the field pickers
+ * (CV book, floorplan, scanning columns).
+ */
+export function isInformationField(field: Pick<FormField, "type">): boolean {
+  return field.type === "information";
+}
+
+/** The fields of a form that collect an answer: all but the information blocks. */
+export function answerFields<T extends Pick<FormField, "type">>(fields: T[]): T[] {
+  return fields.filter((field) => !isInformationField(field));
+}
+
+/**
  * Study fields store the English label, not the SSO enum value, so responses
  * read the same as any other select/checkbox answer in the table, the CSV
  * export and the CV book — none of which know about study-options.ts.

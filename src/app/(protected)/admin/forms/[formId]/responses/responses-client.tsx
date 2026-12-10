@@ -41,7 +41,7 @@ import {
 } from "@/components/ui/select";
 import { ArrowLeft, Download, Eye, Trash2, Pencil, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, QrCode, Loader2, Mail, ArrowUpDown, ArrowUp, ArrowDown, Check, X, FileArchive, Archive, Scan } from "lucide-react";
 import type { FormVersion, FormResponse, FormField } from "@/lib/schema";
-import { fieldDisplayLabel, formDisplayName, isCompanyFormMetadata } from "@/lib/form-fields";
+import { answerFields, fieldDisplayLabel, formDisplayName, isCompanyFormMetadata } from "@/lib/form-fields";
 import { DEFAULT_REMINDER_CONTENT, DEFAULT_REMINDER_SUBJECT, REMINDER_TAGS } from "@/lib/form-reminders";
 import { STUDENT_ACCOUNT_FIELDS, guessNameColumns, isStudentAccountField } from "@/lib/utils/attendee-name";
 import { formatDateBE, formatDateTimeBE } from "@/lib/date-utils";
@@ -210,7 +210,7 @@ export function FormResponsesClient({ formId, initialData }: { formId: string; i
       const sortedVersions = [...versions].sort((a, b) => (b.version_number ?? 0) - (a.version_number ?? 0));
       sortedVersions.forEach(version => {
         if (version.schema?.fields) {
-          version.schema.fields.forEach((field: FormField) => {
+          answerFields(version.schema.fields).forEach((field: FormField) => {
             if (!fieldMap.has(field.name)) {
               fieldMap.set(field.name, { ...field, label: fieldDisplayLabel(field) });
             }
@@ -233,7 +233,7 @@ export function FormResponsesClient({ formId, initialData }: { formId: string; i
       const sortedVersions = [...versions].sort((a, b) => (b.version_number ?? 0) - (a.version_number ?? 0));
       sortedVersions.forEach(version => {
         if (version.schema?.fields) {
-          version.schema.fields.forEach((field: FormField) => {
+          answerFields(version.schema.fields).forEach((field: FormField) => {
             if (!fieldMap.has(field.name)) {
               fieldMap.set(field.name, { ...field, label: fieldDisplayLabel(field) });
             }
@@ -818,7 +818,7 @@ export function FormResponsesClient({ formId, initialData }: { formId: string; i
     } else {
       const selectedVersion = versions.find(v => v.id === selectedVersionId);
       if (!selectedVersion) return;
-      fieldsToUse = selectedVersion.schema.fields.map(f => ({
+      fieldsToUse = answerFields(selectedVersion.schema.fields).map(f => ({
         id: f.id,
         name: f.name,
         label: fieldDisplayLabel(f),
@@ -1655,7 +1655,7 @@ export function FormResponsesClient({ formId, initialData }: { formId: string; i
                               ))}
                           </>
                         ) : (
-                          selectedVersion?.schema.fields
+                          answerFields(selectedVersion?.schema.fields ?? [])
                             .filter(field => {
                               // For event registration forms, exclude email field since it's already in Student Email column
                               if (selectedVersion?.metadata?.is_event_registration && field.name === 'email' && field.type === 'email') {
@@ -1818,7 +1818,7 @@ export function FormResponsesClient({ formId, initialData }: { formId: string; i
                                   })}
                               </>
                             ) : (
-                              selectedVersion?.schema.fields
+                              answerFields(selectedVersion?.schema.fields ?? [])
                                 .filter(field => {
                                   if (selectedVersion?.metadata?.is_event_registration && field.name === 'email' && field.type === 'email') return false;
                                   return true;
@@ -2394,7 +2394,7 @@ export function FormResponsesClient({ formId, initialData }: { formId: string; i
               : schemaFields.length > 0
                 ? schemaFields
                 : [];
-            const filteredFields = fields.filter(field => {
+            const filteredFields = answerFields(fields).filter(field => {
               if (responseVersion?.metadata?.is_event_registration && field.name === "email" && field.type === "email") return false;
               return true;
             });

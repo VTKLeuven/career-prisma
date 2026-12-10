@@ -54,10 +54,13 @@ import {
   BookOpen,
   CalendarRange,
   CopyPlus,
+  Info,
 } from "lucide-react";
 import type { Form, FormVersion, FormField, FormSchema } from "@/lib/schema";
 import { parseAllowedFileTypes } from "@/lib/utils/file-types";
-import { studyFieldOptions } from "@/lib/form-fields";
+import { isInformationField, studyFieldOptions } from "@/lib/form-fields";
+import { SimpleRichTextEditor } from "@/components/admin/SimpleRichTextEditor";
+import { FormInformationText } from "@/components/FormInformationText";
 import Link from "next/link";
 import { getFileUrl } from "@/components/Images";
 import NextImage from "next/image";
@@ -84,6 +87,8 @@ const FIELD_TYPES: { value: FieldType; label: string; icon: React.ComponentType<
   { value: "date-range", label: "Date Range", icon: Calendar },
   { value: "time", label: "Time", icon: Calendar },
   { value: "linkedin", label: "LinkedIn", icon: Linkedin },
+  // Not a question: text (with links) for the people filling in the form.
+  { value: "information", label: "Information (no question)", icon: Info },
 ];
 
 const getFieldIcon = (type: FieldType) => {
@@ -104,6 +109,19 @@ function FieldTypeIcon({ type, className }: { type: FieldType; className?: strin
 const STUDY_FIELD_TITLES: Partial<Record<FieldType, string>> = {
   "study-programme": "Study programme",
   "study-year": "Study year",
+};
+
+/**
+ * An information field keeps its content as HTML in `description`; every other
+ * type shows `description` as plain text. Switching an information field to a
+ * question keeps the words and drops the tags. DOMParser builds an inert
+ * document, so nothing in the HTML runs.
+ */
+const htmlToPlainText = (html: string | undefined): string | undefined => {
+  if (!html) return html;
+  const doc = new DOMParser().parseFromString(html, "text/html");
+  doc.querySelectorAll("p, li, br").forEach((el) => el.append("\n"));
+  return (doc.body.textContent ?? "").replace(/\n{3,}/g, "\n\n").trim() || undefined;
 };
 
 /**
@@ -357,7 +375,7 @@ export default function FormBuilderPage() {
                     onDragOver={handleDragOver}
                     onDrop={handleDrop(index)}
                     // Untitled inputs belong to the titled field above them; indent to show it.
-                    className={!field.label && index > 0 ? "ml-8" : undefined}
+                    className={!field.label && !isInformationField(field) && index > 0 ? "ml-8" : undefined}
                   >
                     <FieldEditor
                       field={field}
@@ -438,7 +456,7 @@ export default function FormBuilderPage() {
                   return (
                     <div className="space-y-4">
                       {rows.map((row, rowIndex) => (
-                        <div key={`row-${rowIndex}`} className={`grid grid-cols-1 md:grid-cols-12 gap-4 ${rowIndex > 0 && row.every((f) => !f.label) ? "-mt-2" : ""}`}>
+                        <div key={`row-${rowIndex}`} className={`grid grid-cols-1 md:grid-cols-12 gap-4 ${rowIndex > 0 && row.every((f) => !f.label && !isInformationField(f)) ? "-mt-2" : ""}`}>
                           {row.map((field) => {
                             const layout = field.layout || 'full';
                             const imageUrl = field.image ? getFileUrl(field.image) : null;
@@ -447,10 +465,11 @@ export default function FormBuilderPage() {
                                 {field.label && (
                                   <Label>
                                     {field.label}
-                                    {field.required && <span className="text-destructive ml-1">*</span>}
+                                    {field.required && !isInformationField(field) && <span className="text-destructive ml-1">*</span>}
                                   </Label>
                                 )}
-                                {field.description && (
+                                {/* An information field previews its description itself, as rich text. */}
+                                {field.description && !isInformationField(field) && (
                                   <p className="text-sm text-muted-foreground">{field.description}</p>
                                 )}
                                 {imageUrl && (
@@ -616,13 +635,13 @@ function FieldEditor({
                     <p className="font-medium">{field.label}</p>
                   ) : (
                     <p className="font-medium italic text-muted-foreground">
-                      {field.placeholder || "Input without title"}
+                      {isInformationField(field) ? "Information" : field.placeholder || "Input without title"}
                     </p>
                   )}
                   <p className="text-sm text-muted-foreground">
                     {field.type}
                     {field.multiple && (field.type === "study-programme" || field.type === "study-year") && " • Multiple"}
-                    {field.required && " • Required"}
+                    {field.required && !isInformationField(field) && " • Required"}
                   </p>
                 </div>
               </div>
@@ -633,14 +652,17 @@ function FieldEditor({
               </Badge>
             </div>
           </div>
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={onDuplicateBelow}
-            title="Add another input below, without a title (e.g. one input per representative name)"
-          >
-            <CopyPlus className="h-4 w-4" />
-          </Button>
+          {/* An untitled copy continues a question; an information block has no input to repeat. */}
+          {!isInformationField(field) && (
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={onDuplicateBelow}
+              title="Add another input below, without a title (e.g. one input per representative name)"
+            >
+              <CopyPlus className="h-4 w-4" />
+            </Button>
+          )}
           <Button variant="ghost" size="sm" onClick={onRemove}>
             <Trash2 className="h-4 w-4 text-destructive" />
           </Button>
@@ -655,7 +677,7 @@ function FieldEditor({
                   id={`field-${index}-label`}
                   value={field.label}
                   onChange={(e) => onUpdate({ label: e.target.value })}
-                  placeholder="Leave empty to continue the field above"
+                  placeholder={isInformationField(field) ? "Optional heading above the text" : "Leave empty to continue the field above"}
                 />
                 {field.name && (
                   <p className="text-xs text-muted-foreground mt-1">
@@ -683,6 +705,11 @@ function FieldEditor({
                         type: newType,
                         ...(field.label ? {} : { label: STUDY_FIELD_TITLES[newType] }),
                       });
+                    } else if (newType === "information") {
+                      // Not a question: nothing to require and no input to hold a placeholder.
+                      onUpdate({ type: newType, required: false, placeholder: undefined });
+                    } else if (isInformationField(field)) {
+                      onUpdate({ type: newType, description: htmlToPlainText(field.description) });
                     } else {
                       onUpdate({ type: newType });
                     }
@@ -708,15 +735,17 @@ function FieldEditor({
               </div>
             </div>
 
-            <div className="space-y-1">
-              <Label htmlFor={`field-${index}-placeholder`}>Placeholder</Label>
-              <Input
-                id={`field-${index}-placeholder`}
-                value={field.placeholder ?? ""}
-                onChange={(e) => onUpdate({ placeholder: e.target.value })}
-                placeholder="Placeholder text..."
-              />
-            </div>
+            {!isInformationField(field) && (
+              <div className="space-y-1">
+                <Label htmlFor={`field-${index}-placeholder`}>Placeholder</Label>
+                <Input
+                  id={`field-${index}-placeholder`}
+                  value={field.placeholder ?? ""}
+                  onChange={(e) => onUpdate({ placeholder: e.target.value })}
+                  placeholder="Placeholder text..."
+                />
+              </div>
+            )}
 
             <div className="space-y-1">
               <Label htmlFor={`field-${index}-layout`}>Field Width</Label>
@@ -914,19 +943,35 @@ function FieldEditor({
               </>
             )}
 
-            <div className="space-y-1">
-              <Label htmlFor={`field-${index}-description`}>Description</Label>
-              <Textarea
-                id={`field-${index}-description`}
-                value={field.description ?? ""}
-                onChange={(e) => onUpdate({ description: e.target.value })}
-                placeholder="Optional description to show with this field (useful for material-related forms)"
-                rows={3}
-              />
-              <p className="text-xs text-muted-foreground">
-                Add a description to help users understand what this field is for
-              </p>
-            </div>
+            {isInformationField(field) ? (
+              <div className="space-y-1">
+                <Label>Information</Label>
+                <SimpleRichTextEditor
+                  value={field.description ?? ""}
+                  onChange={(html) => onUpdate({ description: html || undefined })}
+                  placeholder="Text shown to the people filling in the form..."
+                  ariaLabel="Information"
+                />
+                <p className="text-xs text-muted-foreground">
+                  Shown in the form as text; it asks nothing and stores no answer. Add links with the
+                  link button, or type or paste a web address. Links open in a new tab.
+                </p>
+              </div>
+            ) : (
+              <div className="space-y-1">
+                <Label htmlFor={`field-${index}-description`}>Description</Label>
+                <Textarea
+                  id={`field-${index}-description`}
+                  value={field.description ?? ""}
+                  onChange={(e) => onUpdate({ description: e.target.value })}
+                  placeholder="Optional description to show with this field (useful for material-related forms)"
+                  rows={3}
+                />
+                <p className="text-xs text-muted-foreground">
+                  Add a description to help users understand what this field is for
+                </p>
+              </div>
+            )}
 
             <div className="space-y-2">
               <Label htmlFor={`field-${index}-image`}>Field Image</Label>
@@ -971,16 +1016,18 @@ function FieldEditor({
               )}
             </div>
 
-            <div className="flex items-center space-x-2">
-              <Checkbox
-                id={`field-${index}-required`}
-                checked={field.required ?? false}
-                onCheckedChange={(checked) => onUpdate({ required: checked === true })}
-              />
-              <Label htmlFor={`field-${index}-required`} className="font-normal">
-                Required field
-              </Label>
-            </div>
+            {!isInformationField(field) && (
+              <div className="flex items-center space-x-2">
+                <Checkbox
+                  id={`field-${index}-required`}
+                  checked={field.required ?? false}
+                  onCheckedChange={(checked) => onUpdate({ required: checked === true })}
+                />
+                <Label htmlFor={`field-${index}-required`} className="font-normal">
+                  Required field
+                </Label>
+              </div>
+            )}
           </div>
         )}
       </CardContent>
@@ -1148,6 +1195,15 @@ function FormFieldPreview({ field }: { field: FormField }) {
               <SelectValue placeholder="Select master degree(s)..." />
             </SelectTrigger>
           </Select>
+        </div>
+      );
+    case "information":
+      return field.description ? (
+        <FormInformationText html={field.description} />
+      ) : (
+        <div className="flex items-center gap-2 text-sm text-muted-foreground">
+          <FieldTypeIcon type={field.type} className="h-4 w-4" />
+          <span>Information: write the text in the field settings</span>
         </div>
       );
     case "study-programme":

@@ -30,6 +30,7 @@ import { listForms } from "@/lib/repos/forms";
 import { getUserFromCookies, requireAdminUser } from "@/lib/auth-server";
 import { listFormVersions } from "@/lib/repos/forms";
 import type { CVBook, AcademicYear, Form, FormField } from "@/lib/schema";
+import { answerFields } from "@/lib/form-fields";
 
 /** Admins and company users: CV book configuration is not public. */
 async function requireSignedInUser() {
@@ -352,7 +353,8 @@ export async function getFormFieldsAcrossAllVersions(formId: string): Promise<Fo
     
     for (const version of versions) {
       if (version.schema?.fields && Array.isArray(version.schema.fields)) {
-        for (const field of version.schema.fields) {
+        // Information blocks hold no answer, so they are never a CV book column.
+        for (const field of answerFields(version.schema.fields)) {
           // Use field name as key to avoid duplicates
           // If a field with the same name exists, keep the one with more complete data
           if (!allFields.has(field.name) || 

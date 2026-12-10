@@ -225,7 +225,19 @@ VTK salesperson, not to the company.
   not the SSO enum value, so answers read like any other select in the
   responses table, the CSV export and the CV book. `study-programme` is a
   retired field type: the builder no longer offers it, but it still renders
-  for forms that already had it. The `linkedin` field is the only link-typed
+  for forms that already had it. An `information` field (BR-70) asks
+  nothing: it is text for the people filling in the form, with links. Its
+  content is HTML from the builder's rich-text editor, kept in the field's
+  existing `description` (its `label` is an optional heading), so it needs no
+  column of its own. It is rendered through the same DOMPurify policy as a
+  master's description (`lib/study-direction-description.ts`: harmless tags
+  and `href` only, unsafe URLs such as `javascript:` dropped, links open in a
+  new tab) by `FormInformationText`, which also turns http(s) addresses left
+  as plain text into links. It is never required and stores no
+  answer, and `answerFields()` / `isInformationField()` in
+  `src/lib/form-fields.ts` keep it out of the responses table, the CSV export,
+  the response editor and the CV book, floorplan and scanning-column pickers;
+  use them wherever a new screen lists a form's answers. The `linkedin` field is the only link-typed
   field. Its answer is stored with a scheme: `normalizeUrlAnswer()` adds
   `https://` when one is missing (`linkedin.com/in/x`) and refuses anything
   that is not an http(s) link, on the form pages and again in
