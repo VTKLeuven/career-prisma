@@ -1,34 +1,36 @@
 "use client";
 
 import * as React from "react";
-import { useState, useEffect } from "react";
-import { useParams, useRouter } from "next/navigation";
+import { useState, useEffect, useSyncExternalStore } from "react";
+import { useRouter } from "next/navigation";
 import Link from "next/link";
-import { fetchCompanyFormsForEventAction, fetchCompanyFormBySlugAndEventAction, submitFormResponseAction, fetchLatestCompanyFormResponseAction } from "@/app/actions/forms";
-import { fetchCompanyByIdAction, fetchCompaniesForEventAction } from "@/app/actions/companies";
-import { fetchEventsAction } from "@/app/actions/events";
+import { submitFormResponseAction } from "@/app/actions/forms";
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
 import { CheckCircle2, Loader2 } from "lucide-react";
-import type { FormField, FormSchema, FormResponse } from "@/lib/schema";
+import type { FormField, FormSchema } from "@/lib/schema";
 import { formatDateTimeBE } from "@/lib/date-utils";
 import { getFileUrl } from "@/components/Images";
 import NextImage from "next/image";
 import { FormFieldRenderer } from "@/components/FormFieldRenderer";
 import { fieldDisplayLabel, formDisplayName } from "@/lib/form-fields";
 import { userFacingFormSubmitErrorMessage } from "@/lib/form-submit-errors";
-import type { Company, CareerEvent } from "@/lib/schema";
-import { fetchSessionCheck } from "@/lib/session-client"
 import { toast } from "sonner";
 import type { MasterDegreeChoices } from "@/lib/utils/master-degree-options";
+
+/** False while server rendering and hydrating, true after. */
+const subscribeNever = () => () => {};
+function useIsClient() {
+  return useSyncExternalStore(subscribeNever, () => true, () => false);
+}
 
 function countWords(text: string): number {
   return text.trim().split(/\s+/).filter((word) => word.length > 0).length;
 }
-type CompanyForm = {
+export type CompanyForm = {
   id: string;
   name: string;
   /** Shown as the title instead of the internal `name`, when set. */
@@ -54,342 +56,97 @@ type CompanyForm = {
   };
 };
 
+/** The signed-in rep, from the session. */
+export type CompanyFormRep = {
+  company: { id: string; name: string };
+  name: string;
+  email: string;
+};
 
-/** A company form; ./page.tsx loads the options of its master-degrees questions on the server. */
-export function CompanyFormClient({ masterDegrees }: { masterDegrees: MasterDegreeChoices | null }) {
-  const params = useParams();
+/** The rep's company's latest answer to this form, which the page opens prefilled with. */
+export type CompanyFormExistingResponse = {
+  data: Record<string, unknown>;
+  submitter_first_name: string | null;
+  submitter_last_name: string | null;
+  submitter_email: string | null;
+};
+
+/** A company a visitor who is not signed in can pick, and whether it may fill this form in. */
+export type CompanyChoice = { id: string; name: string; eligible: boolean };
+
+/**
+ * A company form. page.tsx loads everything on the server -- the event, the
+ * form, the signed-in rep and their latest response, or the company list for a
+ * visitor who is not signed in. This page used to fetch them itself after
+ * hydrating: up to eight server actions in a row, which Next runs one at a
+ * time, and for a rep the whole chain twice (once before /api/user/check had
+ * answered, downloading every company of the event, then again).
+ */
+export function CompanyFormClient({
+  eventId,
+  slug,
+  eventName,
+  form,
+  rep,
+  existingResponse: initialResponse,
+  companies,
+  masterDegrees,
+}: {
+  eventId: string;
+  slug: string;
+  eventName: string | null;
+  form: CompanyForm | null;
+  rep: CompanyFormRep | null;
+  existingResponse: CompanyFormExistingResponse | null;
+  companies: CompanyChoice[];
+  /** The options of its master-degrees questions, loaded by page.tsx (BR-69). */
+  masterDegrees: MasterDegreeChoices | null;
+}) {
   const router = useRouter();
-  const eventId = params.eventId as string;
-  const slug = params.slug as string;
+  // formatDateTimeBE() formats in the local time zone, so the server (UTC in
+  // the container) and a Belgian browser would print a different deadline and
+  // break hydration. Deadlines are printed in the browser only.
+  const isClient = useIsClient();
 
-  const [form, setForm] = useState<CompanyForm | null>(null);
-  const [event, setEvent] = useState<CareerEvent | null>(null);
-  const [company, setCompany] = useState<Company | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [loadingResponse, setLoadingResponse] = useState(false);
+  const authCompanyId = rep?.company.id ?? null;
+  const authUserName = rep?.name ?? null;
+  const authUserEmail = rep?.email ?? null;
+  const company = rep?.company ?? null;
+  const availableCompanies = companies;
+  const repNameParts = authUserName ? authUserName.trim().split(/\s+/) : [];
+
   const [submitting, setSubmitting] = useState(false);
   const [submitted, setSubmitted] = useState(false);
-  const [formData, setFormData] = useState<Record<string, unknown>>({});
+  const [formData, setFormData] = useState<Record<string, unknown>>(initialResponse?.data ?? {});
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [submitNotice, setSubmitNotice] = useState<string | null>(null);
-  const [selectedCompanyId, setSelectedCompanyId] = useState<string>("");
-  const [availableCompanies, setAvailableCompanies] = useState<Array<{ id: string; name: string }>>([]);
-  const [companySearchTerm, setCompanySearchTerm] = useState("");
+  const [selectedCompanyId, setSelectedCompanyId] = useState<string>(company?.id ?? "");
+  const [companySearchTerm, setCompanySearchTerm] = useState(company?.name ?? "");
   const [isCompanySearchOpen, setIsCompanySearchOpen] = useState(false);
-  const [submitterFirstName, setSubmitterFirstName] = useState("");
-  const [submitterLastName, setSubmitterLastName] = useState("");
-  const [submitterEmail, setSubmitterEmail] = useState("");
-  const [existingResponse, setExistingResponse] = useState<FormResponse | null>(null);
-  const [isEditing, setIsEditing] = useState(false);
-  const [authCompanyId, setAuthCompanyId] = useState<string | null>(null);
-  const [authUserName, setAuthUserName] = useState<string | null>(null);
-  const [authUserEmail, setAuthUserEmail] = useState<string | null>(null);
+  const [submitterFirstName, setSubmitterFirstName] = useState(
+    repNameParts[0] || initialResponse?.submitter_first_name || ""
+  );
+  const [submitterLastName, setSubmitterLastName] = useState(
+    repNameParts.slice(1).join(" ") || initialResponse?.submitter_last_name || ""
+  );
+  const [submitterEmail, setSubmitterEmail] = useState(authUserEmail || initialResponse?.submitter_email || "");
+  const existingResponse = initialResponse;
+  // A form with an earlier answer opens in edit mode, as student forms do.
+  const [isEditing, setIsEditing] = useState(true);
 
-  // Load authenticated company/user info from /api/user/check (public side doesn't use UserProvider)
+  // A visitor who is not signed in picks their company; flag one that does not
+  // hold any of the options this form is for.
   useEffect(() => {
-    fetchSessionCheck()
-      .then((data) => {
-        const rep = data.companyRep;
-        if (rep?.authenticated && rep.company?.id) {
-          setAuthCompanyId(rep.company.id as string);
-          setAuthUserName(rep.name ?? null);
-          if (rep.email) {
-            setAuthUserEmail(rep.email as string);
-            // Also set submitterEmail immediately so it's available for display
-            setSubmitterEmail(rep.email as string);
-          }
-        }
-      })
-      .catch((err) => {
-        console.error("[CompanyFormPage] Error checking auth status:", err);
-      });
-  }, []);
-
-  // Load form and event data
-  useEffect(() => {
-    async function loadData() {
-      setLoading(true);
-      try {
-        // Load event. The deliberate exception to the public published-only
-        // rule: companies fill in their intake form for an edition long before
-        // its page goes live, and the form is reached by event id, not by
-        // browsing. Filtering to published here would break it every autumn.
-        const events = await fetchEventsAction();
-        const foundEvent = events?.find((e) => e.id === eventId);
-        setEvent(foundEvent || null);
-
-        if (!foundEvent) {
-          setLoading(false);
-          return;
-        }
-
-        // If user is logged in (via authCompanyId), load their company
-        let userCompany: Company | null = null;
-        if (authCompanyId) {
-          userCompany = await fetchCompanyByIdAction(authCompanyId);
-          if (userCompany) {
-            setCompany(userCompany);
-            setSelectedCompanyId(userCompany.id);
-            setCompanySearchTerm(userCompany.name);
-            
-            // Pre-fill submitter info from logged-in user
-            if (authUserName) {
-              const nameParts = authUserName.trim().split(/\s+/);
-              setSubmitterFirstName(nameParts[0] || "");
-              setSubmitterLastName(nameParts.slice(1).join(' ') || "");
-            }
-            if (authUserEmail) {
-              setSubmitterEmail(authUserEmail);
-            }
-          }
-        } else {
-          // Load available companies for non-logged-in users
-          const companies = await fetchCompaniesForEventAction(eventId, true);
-          setAvailableCompanies(companies);
-        }
-
-        // For logged-in users, try fetching forms filtered by their company's options first
-        // If not found, fall back to direct fetch (for testing/admin purposes)
-        // For non-logged-in users, fetch the form directly by slug and event
-        if (authCompanyId && userCompany) {
-          // Extract option IDs, handling junction table format: { career_event_option_id: CareerEventOption }
-          const companyOptionIds = userCompany.options
-            ?.map((opt) => {
-              // Handle string IDs directly
-              if (typeof opt === 'string') return opt;
-              
-              // Handle junction table format: { career_event_option_id: CareerEventOption }
-              if (opt && typeof opt === 'object' && 'career_event_option_id' in opt) {
-                const junction = opt as { career_event_option_id: unknown };
-                const option = junction.career_event_option_id;
-                if (typeof option === 'string') return option;
-                if (option && typeof option === 'object' && 'id' in option) {
-                  return (option as { id: string }).id;
-                }
-                return null;
-              }
-              
-              // Handle direct option object with id
-              if (opt && typeof opt === 'object' && 'id' in opt) return (opt as { id: string }).id;
-              
-              return null;
-            })
-            .filter((id): id is string => id !== null) || [];
-
-          const forms = await fetchCompanyFormsForEventAction(eventId, companyOptionIds);
-          const foundForm = forms.find((f) => f.slug === slug);
-          
-          // If not found in filtered list, try direct fetch (for testing/admin purposes)
-          if (!foundForm) {
-            const directForm = await fetchCompanyFormBySlugAndEventAction(eventId, slug);
-            setForm(directForm);
-          } else {
-            setForm(foundForm);
-          }
-        } else {
-          // For non-logged-in users, fetch form directly by slug and event
-          // They'll select a company and we'll verify options when they submit
-          const directForm = await fetchCompanyFormBySlugAndEventAction(eventId, slug);
-          setForm(directForm);
-        }
-        } catch (error) {
-          console.error("Error loading form:", error);
-          // Try direct fetch as last resort even if there was an error
-          try {
-            const directForm = await fetchCompanyFormBySlugAndEventAction(eventId, slug);
-            setForm(directForm ?? null);
-          } catch (directError) {
-            console.error("Error in direct fetch fallback:", directError);
-            setForm(null);
-          }
-      } finally {
-        setLoading(false);
-      }
-    }
-
-    loadData();
-  }, [eventId, slug, authCompanyId, authUserName, authUserEmail]);
-
-  // Load latest existing response for this form/company (if any) and prefill data
-  useEffect(() => {
-    async function loadExistingResponse() {
-      console.log("[CompanyFormPage] loadExistingResponse - Starting", {
-        formId: form?.id,
-        formVersionId: form?.activeVersion?.id,
-        companyId: company?.id,
-        selectedCompanyId,
-      });
-
-      if (!form?.id || !form.activeVersion?.id) {
-        console.log("[CompanyFormPage] loadExistingResponse - Missing form or version, skipping");
-        setLoadingResponse(false);
-        return;
-      }
-
-      // Prefer logged-in company from state, then from auth, then manually selected company
-      const companyId = company?.id || authCompanyId || selectedCompanyId;
-      if (!companyId) {
-        console.log("[CompanyFormPage] loadExistingResponse - No company ID, skipping", {
-          companyStateId: company?.id,
-          authCompanyId,
-          selectedCompanyId,
-        });
-        setExistingResponse(null);
-        setLoadingResponse(false);
-        return;
-      }
-
-      setLoadingResponse(true);
-
-      console.log("[CompanyFormPage] loadExistingResponse - Fetching response", {
-        formId: form.id,
-        formVersionId: form.activeVersion.id,
-        companyId,
-      });
-
-      try {
-        const response = await fetchLatestCompanyFormResponseAction(form.id, form.activeVersion.id, companyId) as FormResponse | null;
-        console.log("[CompanyFormPage] loadExistingResponse - Response received", {
-          hasResponse: !!response,
-          responseId: response?.id,
-          dataType: typeof response?.data,
-          dataPreview: response?.data 
-            ? (typeof response.data === 'string' 
-                ? (response.data as string).substring(0, 100) 
-                : Object.keys(response.data as object)) 
-            : null,
-        });
-
-        if (response) {
-          setExistingResponse(response);
-
-          // Directus may store JSON fields as strings; ensure we always have an object
-          const rawData = (response as any).data;
-          let parsedData: Record<string, unknown> = {};
-          
-          console.log("[CompanyFormPage] loadExistingResponse - Parsing data", {
-            rawDataType: typeof rawData,
-            rawDataIsString: typeof rawData === "string",
-            rawDataIsObject: typeof rawData === "object",
-            rawDataKeys: typeof rawData === "object" && rawData !== null ? Object.keys(rawData) : null,
-          });
-
-          if (rawData) {
-            if (typeof rawData === "string") {
-              try {
-                parsedData = JSON.parse(rawData) as Record<string, unknown>;
-                console.log("[CompanyFormPage] loadExistingResponse - Parsed JSON string", {
-                  parsedKeys: Object.keys(parsedData),
-                  parsedValues: Object.values(parsedData).slice(0, 3),
-                });
-              } catch (e) {
-                console.error("[CompanyFormPage] Failed to parse form response data JSON:", e);
-                // Fallback: keep empty object so we don't break the form
-                parsedData = {};
-              }
-            } else if (typeof rawData === "object" && rawData !== null) {
-              parsedData = rawData as Record<string, unknown>;
-              console.log("[CompanyFormPage] loadExistingResponse - Using object directly", {
-                keys: Object.keys(parsedData),
-                values: Object.values(parsedData).slice(0, 3),
-              });
-            }
-          }
-
-          console.log("[CompanyFormPage] loadExistingResponse - Setting formData", {
-            parsedDataKeys: Object.keys(parsedData),
-            parsedDataSize: Object.keys(parsedData).length,
-          });
-          setFormData(parsedData);
-          
-          // Pre-fill submitter info from existing response (if not already set from logged-in user)
-          if (response.submitter_first_name && !submitterFirstName) {
-            setSubmitterFirstName(response.submitter_first_name);
-          }
-          if (response.submitter_last_name && !submitterLastName) {
-            setSubmitterLastName(response.submitter_last_name);
-          }
-          if (response.submitter_email && !submitterEmail) {
-            setSubmitterEmail(response.submitter_email);
-          }
-          
-          // When form has existing data, open in edit mode (like student forms)
-          setIsEditing(true);
-          console.log("[CompanyFormPage] loadExistingResponse - Completed successfully, form data set");
-        } else {
-          console.log("[CompanyFormPage] loadExistingResponse - No existing response found");
-          setExistingResponse(null);
-          // If there's no existing response, allow editing immediately
-          setIsEditing(true);
-        }
-      } catch (error) {
-        console.error("[CompanyFormPage] Error loading existing response:", error);
-        setExistingResponse(null);
-        setIsEditing(true);
-      } finally {
-        setLoadingResponse(false);
-      }
-    }
-
-    loadExistingResponse();
-  }, [form?.id, form?.activeVersion?.id, company?.id, authCompanyId, selectedCompanyId]);
-
-  // When a company is selected (for non-logged-in users), verify they have required options
-  useEffect(() => {
-    async function verifyCompanyOptions() {
-      if (!form || !selectedCompanyId || authCompanyId) return; // Skip if logged in or no company selected
-      
-      try {
-        const selectedCompany = await fetchCompanyByIdAction(selectedCompanyId, true);
-        if (!selectedCompany) return;
-        
-        // Extract option IDs, handling junction table format: { career_event_option_id: CareerEventOption }
-        const companyOptionIds = selectedCompany.options
-          ?.map((opt) => {
-            // Handle string IDs directly
-            if (typeof opt === 'string') return opt;
-            
-            // Handle junction table format: { career_event_option_id: CareerEventOption }
-            if (opt && typeof opt === 'object' && 'career_event_option_id' in opt) {
-              const junction = opt as { career_event_option_id: unknown };
-              const option = junction.career_event_option_id;
-              if (typeof option === 'string') return option;
-              if (option && typeof option === 'object' && 'id' in option) {
-                return (option as { id: string }).id;
-              }
-              return null;
-            }
-            
-            // Handle direct option object with id
-            if (opt && typeof opt === 'object' && 'id' in opt) return (opt as { id: string }).id;
-            
-            return null;
-          })
-          .filter((id): id is string => id !== null) || [];
-        
-        const requiredOptionIds = form.metadata?.option_ids || [];
-        const hasRequiredOptions = requiredOptionIds.length === 0 || 
-          requiredOptionIds.some((optionId) => companyOptionIds.includes(optionId));
-        
-        if (!hasRequiredOptions) {
-          setErrors((prev) => ({
-            ...prev,
-            company: "Your company does not have the required options for this form",
-          }));
-        } else {
-          setErrors((prev) => {
-            const newErrors = { ...prev };
-            delete newErrors.company;
-            return newErrors;
-          });
-        }
-      } catch (error) {
-        console.error("Error verifying company options:", error);
-      }
-    }
-    
-    verifyCompanyOptions();
-  }, [selectedCompanyId, form, authCompanyId]);
+    if (!form || !selectedCompanyId || authCompanyId) return;
+    const chosen = availableCompanies.find((c) => c.id === selectedCompanyId);
+    if (!chosen) return;
+    setErrors((prev) => {
+      const next = { ...prev };
+      if (chosen.eligible) delete next.company;
+      else next.company = "Your company does not have the required options for this form";
+      return next;
+    });
+  }, [selectedCompanyId, form, authCompanyId, availableCompanies]);
 
   // Close company search dropdown when clicking outside
   useEffect(() => {
@@ -405,22 +162,6 @@ export function CompanyFormClient({ masterDegrees }: { masterDegrees: MasterDegr
       return () => document.removeEventListener('mousedown', handleClickOutside);
     }
   }, [isCompanySearchOpen]);
-
-  // Close company search dropdown when clicking outside
-  useEffect(() => {
-    const handleClickOutside = (event: MouseEvent) => {
-      const target = event.target as HTMLElement;
-      if (!target.closest('.company-search-container')) {
-        setIsCompanySearchOpen(false);
-      }
-    };
-
-    if (isCompanySearchOpen) {
-      document.addEventListener('mousedown', handleClickOutside);
-      return () => document.removeEventListener('mousedown', handleClickOutside);
-    }
-  }, [isCompanySearchOpen]);
-
   const validateForm = () => {
     const newErrors: Record<string, string> = {};
     
@@ -544,19 +285,7 @@ export function CompanyFormClient({ masterDegrees }: { masterDegrees: MasterDegr
     }
   };
 
-  // Only show full loading screen on initial load, not when loading existing response after company selection
-  if (loading) {
-    return (
-      <div className="container mx-auto p-8 flex items-center justify-center min-h-[60vh]">
-        <div className="text-center">
-          <Loader2 className="h-8 w-8 animate-spin mx-auto mb-4" />
-          <p className="text-muted-foreground">Loading form...</p>
-        </div>
-      </div>
-    );
-  }
-
-  if (!form || !event) {
+  if (!form || !eventName) {
     return (
       <div className="container mx-auto p-8">
         <Card>
@@ -599,12 +328,6 @@ export function CompanyFormClient({ masterDegrees }: { masterDegrees: MasterDegr
 
   return (
     <div className="container mx-auto p-8 max-w-3xl">
-      {loadingResponse && (
-        <div className="mb-4 p-3 bg-muted/50 border border-border rounded-md flex items-center gap-2">
-          <Loader2 className="h-4 w-4 animate-spin" />
-          <p className="text-sm text-muted-foreground">Loading your previous response...</p>
-        </div>
-      )}
       <Card>
         <CardHeader>
           <div className="flex items-start justify-between gap-4">
@@ -613,13 +336,11 @@ export function CompanyFormClient({ masterDegrees }: { masterDegrees: MasterDegr
               {form.description && (
                 <CardDescription className="mt-2">{form.description}</CardDescription>
               )}
-              {event && (
-                <CardDescription className="mt-1">Event: {event.name}</CardDescription>
-              )}
+              <CardDescription className="mt-1">Event: {eventName}</CardDescription>
               {form.metadata?.deadline && (
                 <div className="mt-2">
                   <Badge variant="secondary">
-                    Deadline: {formatDateTimeBE(form.metadata.deadline)}
+                    Deadline: {isClient ? formatDateTimeBE(form.metadata.deadline) : "…"}
                     {isDeadlinePassed && " (Passed)"}
                   </Badge>
                 </div>
@@ -641,7 +362,7 @@ export function CompanyFormClient({ masterDegrees }: { masterDegrees: MasterDegr
           {isDeadlinePassed && form.metadata?.deadline && (
             <div className="mb-4 p-4 bg-muted border border-border rounded-md">
               <p className="text-muted-foreground">
-                This form&apos;s deadline has passed. Submissions are no longer accepted. The deadline was {formatDateTimeBE(form.metadata.deadline)}.
+                This form&apos;s deadline has passed. Submissions are no longer accepted. The deadline was {isClient ? formatDateTimeBE(form.metadata.deadline) : "…"}.
               </p>
             </div>
           )}
@@ -654,7 +375,7 @@ export function CompanyFormClient({ masterDegrees }: { masterDegrees: MasterDegr
             </div>
           )}
           {/* Show message if not logged in but company has already submitted */}
-          {!authCompanyId && existingResponse && !loadingResponse && (
+          {!authCompanyId && existingResponse && (
             <div className="mb-4 p-6 bg-muted/50 border border-border rounded-md text-center">
               <p className="text-muted-foreground mb-4">
                 Please log in to view or edit your response.
@@ -667,7 +388,7 @@ export function CompanyFormClient({ masterDegrees }: { masterDegrees: MasterDegr
           {(!existingResponse || authCompanyId) && (
           <form onSubmit={handleSubmit} className="space-y-6">
             {/* Company info display for logged-in users */}
-            {!loading && authCompanyId && company && (
+            {authCompanyId && company && (
               <div className="space-y-2 p-4 border rounded-md bg-muted/30">
                 <h3 className="font-semibold text-sm">Company Information</h3>
                 <div className="space-y-2 text-sm">
@@ -706,7 +427,7 @@ export function CompanyFormClient({ masterDegrees }: { masterDegrees: MasterDegr
             
             {/* Company selection and submitter info for non-logged-in users */}
             {/* Show only if user is NOT logged in as a company rep (same logic as dashboard) */}
-            {!loading && !authCompanyId && (
+            {!authCompanyId && (
               <div className="space-y-4 p-4 border rounded-md bg-muted/50">
                 <h3 className="font-semibold">Company Information</h3>
                 <div className="space-y-2">

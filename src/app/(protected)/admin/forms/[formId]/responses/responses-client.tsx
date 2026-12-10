@@ -4,7 +4,7 @@ import * as React from "react";
 import { useState, useEffect, useCallback, useRef, useMemo } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
-import { fetchFormResponsesPageAction, fetchAllFormResponsesAction, deleteFormResponseAction, updateFormResponseAction, initializeAttendantUuidsAction, archiveDuplicateFormResponsesAction, fetchAllFormResponsesForAllVersionsAction, updateFormVersionAction, fetchCompanyIdsMissingFormResponseAction } from "@/app/actions/forms";
+import { fetchFormResponsesPageAction, fetchAllFormResponsesAction, fetchCompanyFormCompletionStatsAction, deleteFormResponseAction, updateFormResponseAction, initializeAttendantUuidsAction, archiveDuplicateFormResponsesAction, fetchAllFormResponsesForAllVersionsAction, updateFormVersionAction, fetchCompanyIdsMissingFormResponseAction } from "@/app/actions/forms";
 import { fetchCompaniesForEventAction } from "@/app/actions/companies";
 import { fetchMastersAction, fetchFacultiesAction } from "@/app/actions/features";
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "@/components/ui/card";
@@ -64,7 +64,22 @@ export type FormResponsesInitialData = {
   /** For master-degree answers; empty when no version has such a field. */
   masters: Master[];
   faculties: FacultyItem[];
+  /** The completion cards for the opening view (all versions); null when not a company form. */
+  companyStats: { completed: number; incomplete: number } | null;
 };
+
+/**
+ * The company form version the completion cards are counted on: the selected
+ * version, or across all versions the first linked to an event.
+ */
+function companyStatsVersion(versions: FormVersion[], isAllVersions: boolean, selectedVersionId: string) {
+  const isLinkedCompanyForm = (v: FormVersion | undefined) => {
+    const metadata = v?.metadata as { is_company_form?: boolean; event_id?: string } | undefined;
+    return Boolean(metadata?.is_company_form && metadata?.event_id);
+  };
+  const version = isAllVersions ? versions.find(isLinkedCompanyForm) : versions.find((v) => v.id === selectedVersionId);
+  return isLinkedCompanyForm(version) ? version : undefined;
+}
 
 /** A form's responses. The page loads the form, its versions and the first page on the server. */
 export function FormResponsesClient({ formId, initialData }: { formId: string; initialData: FormResponsesInitialData }) {
@@ -108,7 +123,7 @@ export function FormResponsesClient({ formId, initialData }: { formId: string; i
   const [loadingIncompleteCompanies, setLoadingIncompleteCompanies] = useState(false);
   const [submissionsSortField, setSubmissionsSortField] = useState<"submitted_at" | "company_name">("submitted_at");
   const [submissionsSortDirection, setSubmissionsSortDirection] = useState<"asc" | "desc">("desc");
-  const [companyCompletionStats, setCompanyCompletionStats] = useState<{ completed: number; incomplete: number } | null>(null);
+  const [companyCompletionStats, setCompanyCompletionStats] = useState<{ completed: number; incomplete: number } | null>(initialData.companyStats);
   const [sendingReminders, setSendingReminders] = useState(false);
   const [reminderDialogOpen, setReminderDialogOpen] = useState(false);
   const [reminderSubject, setReminderSubject] = useState("");
@@ -269,149 +284,34 @@ export function FormResponsesClient({ formId, initialData }: { formId: string; i
     });
   }, [versions, initialData.versions]);
 
-  // Load company completion stats for company forms
+  // Company completion cards. Counted on the server (one small request); the
+  // page loaded them for the opening view, so the first run is skipped. They
+  // follow the version shown and the total, which moves when a response is
+  // deleted or archived -- not every page turn.
+  const showingServerStats = useRef(true);
   useEffect(() => {
-    async function loadCompanyStats() {
-      if (versions.length === 0) {
-        setCompanyCompletionStats(null);
-        return;
-      }
-
-      // In all versions mode, find any company form version
-      // In single version mode, use the selected version
-      let version: FormVersion | undefined;
-      if (isAllVersions) {
-        version = versions.find(v => {
-          const metadata = v.metadata as any;
-          return metadata?.is_company_form && metadata?.event_id;
-        });
-      } else {
-        if (!selectedVersionId) {
-          setCompanyCompletionStats(null);
-          return;
-        }
-        version = versions.find(v => v.id === selectedVersionId);
-      }
-
-      if (!version) {
-        setCompanyCompletionStats(null);
-        return;
-      }
-
-      const metadata = version.metadata as any;
-      if (!metadata?.is_company_form || !metadata?.event_id) {
-        setCompanyCompletionStats(null);
-        return;
-      }
-
-      try {
-        console.log('[FormResponsesPage] Loading company stats:', {
-          eventId: metadata.event_id,
-          optionIds: metadata.option_ids,
-        });
-
-        // Get all companies for this event
-        const companies = await fetchCompaniesForEventAction(metadata.event_id, false);
-        console.log('[FormResponsesPage] Fetched companies:', companies?.length || 0, companies);
-        
-        if (!companies || companies.length === 0) {
-          console.log('[FormResponsesPage] No companies found for event');
-          setCompanyCompletionStats({ completed: 0, incomplete: 0 });
-          return;
-        }
-
-        // Get company option IDs for filtering
-        const requiredOptionIds = metadata.option_ids || [];
-        console.log('[FormResponsesPage] Required option IDs:', requiredOptionIds);
-        
-        // Filter companies that have the required options (or all if no options required)
-        const eligibleCompanies = companies.filter((company) => {
-          if (requiredOptionIds.length === 0) {
-            console.log('[FormResponsesPage] No required options, company eligible:', company.name);
-            return true;
-          }
-          
-          // Extract company option IDs
-          const companyOptionIds = company.options
-            ?.map((opt) => {
-              if (typeof opt === 'string') return opt;
-              if (opt && typeof opt === 'object') {
-                if ('career_event_option_id' in opt) {
-                  const optionRef = (opt as any).career_event_option_id;
-                  if (typeof optionRef === 'string') return optionRef;
-                  if (optionRef && typeof optionRef === 'object' && 'id' in optionRef) {
-                    return optionRef.id;
-                  }
-                }
-                if ('id' in opt) return opt.id;
-              }
-              return null;
-            })
-            .filter((id): id is string => id !== null) || [];
-          
-          console.log('[FormResponsesPage] Company options:', {
-            companyName: company.name,
-            companyOptionIds,
-            requiredOptionIds,
-            hasMatch: requiredOptionIds.some((optionId: string) => companyOptionIds.includes(optionId)),
-          });
-          
-          return requiredOptionIds.some((optionId: string) => companyOptionIds.includes(optionId));
-        });
-
-        console.log('[FormResponsesPage] Eligible companies:', eligibleCompanies.length, eligibleCompanies.map(c => c.name));
-
-        // Get all responses for this version (or all versions) to find which companies submitted
-        let allResponses: FormResponse[];
-        if (isAllVersions) {
-          allResponses = await fetchAllFormResponsesForAllVersionsAction(formId);
-        } else {
-          allResponses = await fetchAllFormResponsesAction(selectedVersionId);
-        }
-        
-        // Get unique company IDs that have submitted
-        const completedCompanyIds = new Set<string>();
-        allResponses.forEach((response) => {
-          if (response.company_id) {
-            // Handle both string ID and Company object
-            const companyId = typeof response.company_id === 'string' 
-              ? response.company_id 
-              : (response.company_id as any)?.id;
-            if (companyId) {
-              completedCompanyIds.add(String(companyId));
-            }
-          }
-        });
-
-        // Get eligible company IDs as strings for comparison
-        const eligibleCompanyIds = new Set<string>(
-          eligibleCompanies.map(c => String(c.id))
-        );
-
-        console.log('[FormResponsesPage] Completed company IDs:', Array.from(completedCompanyIds));
-        console.log('[FormResponsesPage] Eligible company IDs:', Array.from(eligibleCompanyIds));
-
-        // Count completed: unique companies that have submitted
-        const completed = completedCompanyIds.size;
-        
-        // Count incomplete: eligible companies that haven't submitted
-        // Filter eligible companies to only those that haven't submitted
-        const incompleteCompanyIds = eligibleCompanies
-          .map(c => String(c.id))
-          .filter(id => !completedCompanyIds.has(id));
-        const incomplete = incompleteCompanyIds.length;
-
-        console.log('[FormResponsesPage] Stats:', { completed, incomplete, totalEligible: eligibleCompanies.length });
-
-        setCompanyCompletionStats({ completed, incomplete });
-      } catch (error) {
-        console.error("Error loading company completion stats:", error);
-        setCompanyCompletionStats(null);
-      }
+    if (showingServerStats.current) {
+      showingServerStats.current = false;
+      return;
     }
-
-    loadCompanyStats();
-  }, [selectedVersionId, versions, responses.length, isAllVersions, formId]); // Reload stats when responses change
+    const version = companyStatsVersion(versions, isAllVersions, selectedVersionId);
+    if (!version) {
+      setCompanyCompletionStats(null);
+      return;
+    }
+    let cancelled = false;
+    fetchCompanyFormCompletionStatsAction(isAllVersions ? { formId } : { versionId: selectedVersionId }, version.id)
+      .then((stats) => {
+        if (!cancelled) setCompanyCompletionStats(stats);
+      })
+      .catch((error) => {
+        console.error("Error loading company completion stats:", error);
+        if (!cancelled) setCompanyCompletionStats(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedVersionId, versions, totalCount, isAllVersions, formId]);
 
   // The version the incomplete list and the reminders are judged on: the
   // selected one or, across all versions, the active company-form version --

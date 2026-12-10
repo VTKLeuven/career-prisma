@@ -539,6 +539,11 @@ model FormResponse {
   company              Company?          @relation(fields: [company_id], references: [id], onUpdate: NoAction, map: "form_responses_company_id_foreign")
   formVersion          FormVersion?      @relation(fields: [form_version_id], references: [id], onUpdate: NoAction, map: "form_responses_form_version_id_foreign")
 
+  /// Postgres does not index foreign keys by itself. Every response list,
+  /// count and "has this company answered" check filters on one of these;
+  /// without them each read the whole table.
+  @@index([form_version_id])
+  @@index([company_id])
   @@map("form_responses")
 }
 
@@ -553,6 +558,7 @@ model FormVersion {
   formResponses  FormResponse[]
   form           Form?          @relation(fields: [form_id], references: [id], onUpdate: NoAction, map: "form_versions_form_id_foreign")
 
+  @@index([form_id])
   @@map("form_versions")
 }
 
