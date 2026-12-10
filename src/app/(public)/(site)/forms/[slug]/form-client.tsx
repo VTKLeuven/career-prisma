@@ -15,7 +15,7 @@ import { getFileUrl } from "@/components/Images";
 import NextImage from "next/image";
 import { FormFieldRenderer } from "@/components/FormFieldRenderer";
 import { userFacingFormSubmitErrorMessage } from "@/lib/form-submit-errors";
-import { fieldDisplayLabel } from "@/lib/form-fields";
+import { fieldDisplayLabel, validateLinkedInAnswer } from "@/lib/form-fields";
 import { toast } from "sonner";
 
 export type PublicForm = {
@@ -105,8 +105,9 @@ export function PublicFormClient({ initialForm }: { initialForm: PublicForm | nu
   const validateForm = () => {
     const newErrors: Record<string, string> = {};
     
-    if (!form) return false;
+    if (!form) return null;
 
+    let normalized = formData;
     form.activeVersion.schema.fields.forEach((field) => {
       if (field.required) {
         const value = formData[field.name];
@@ -126,23 +127,29 @@ export function PublicFormClient({ initialForm }: { initialForm: PublicForm | nu
         }
       }
 
-      // Validate LinkedIn profile URL format
-      if (field.type === "linkedin") {
-        const value = formData[field.name] as string;
-        if (value && !/^https?:\/\/(www\.)?linkedin\.com\/in\/[\w-]+\/?(\?.*)?$/i.test(value.trim())) {
-          newErrors[field.name] = `${fieldDisplayLabel(field)} must be a valid LinkedIn profile URL (e.g. https://linkedin.com/in/username)`;
+      // LinkedIn profile URL: add a missing https:// (BR-71), then check the shape
+      if (field.type === "linkedin" && formData[field.name]) {
+        const result = validateLinkedInAnswer(field, formData[field.name]);
+        if (!result.ok) {
+          newErrors[field.name] = result.error;
+        } else if (result.value !== formData[field.name]) {
+          normalized = { ...normalized, [field.name]: result.value };
         }
       }
     });
 
     setErrors(newErrors);
-    return Object.keys(newErrors).length === 0;
+    if (Object.keys(newErrors).length > 0) return null;
+    // Show the corrected links in the form as well as submitting them.
+    if (normalized !== formData) setFormData(normalized);
+    return normalized;
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
 
-    if (!form || !validateForm()) {
+    const validData = validateForm();
+    if (!form || !validData) {
       return;
     }
 
@@ -164,7 +171,7 @@ export function PublicFormClient({ initialForm }: { initialForm: PublicForm | nu
     try {
       await submitFormResponseAction({
         form_version_id: form.activeVersion.id,
-        data: formData,
+        data: validData,
       });
 
       setSubmitted(true);

@@ -225,7 +225,12 @@ VTK salesperson, not to the company.
   not the SSO enum value, so answers read like any other select in the
   responses table, the CSV export and the CV book. `study-programme` is a
   retired field type: the builder no longer offers it, but it still renders
-  for forms that already had it. **Duplicate** in the admin forms list
+  for forms that already had it. The `linkedin` field is the only link-typed
+  field. Its answer is stored with a scheme: `normalizeUrlAnswer()` adds
+  `https://` when one is missing (`linkedin.com/in/x`) and refuses anything
+  that is not an http(s) link, on the form pages and again in
+  `submitFormResponseAction` (BR-71). The LinkedIn-profile shape is checked
+  on the form pages only, as before. **Duplicate** in the admin forms list
   (`duplicateForm()`) copies the form row and every version, never the
   responses; the copy is disabled, named "<name> (copy)" / "(copy 2)" … with
   slug `<slug>-copy` / `-copy-2` …. The version active on the source stays

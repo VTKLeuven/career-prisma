@@ -15,7 +15,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Download, FileIcon } from "lucide-react";
 import type { FormField } from "@/lib/schema";
-import { studyFieldOptions } from "@/lib/form-fields";
+import { normalizeUrlAnswer, studyFieldOptions } from "@/lib/form-fields";
 import { fileMatchesAllowedTypes } from "@/lib/utils/file-types";
 import { toast } from "sonner";
 import { StudyDirectionInfoButton } from "@/components/StudyDirectionInfoButton";
@@ -574,13 +574,22 @@ export function FormFieldRenderer({
       );
 
     case "linkedin":
+      // type="text", not "url": the browser's own URL check blocked
+      // `linkedin.com/in/x` with only "Please enter a URL" (BR-71). The form
+      // page validates instead, and a missing https:// is added on blur.
       return (
         <Input
           id={field.id}
           name={field.name}
-          type="url"
+          type="text"
+          inputMode="url"
+          autoComplete="url"
           value={value != null && value !== "" ? String(value) : ""}
           onChange={(e) => onChange(e.target.value)}
+          onBlur={(e) => {
+            const result = normalizeUrlAnswer(e.target.value);
+            if (result.ok && result.value !== e.target.value) onChange(result.value);
+          }}
           placeholder={field.placeholder || "https://linkedin.com/in/username"}
           required={field.required}
           className={inputClassName}
