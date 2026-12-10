@@ -1,6 +1,8 @@
 import { getUserFromCookies } from "@/lib/auth-server";
 import { getEventName } from "@/lib/repos/event";
 import { listCompanyChoicesForEvent } from "@/lib/repos/company";
+import { hasMasterDegreesField, loadMasterDegreeChoices } from "@/lib/masters-data";
+import type { MasterDegreeChoices } from "@/lib/utils/master-degree-options";
 import {
   getCompanyFormBySlugAndEvent,
   getLatestCompanyFormResponse,
@@ -86,6 +88,17 @@ export default async function CompanyFormPage({ params }: { params: Promise<{ ev
     }
   }
 
+  // The options of its master-degrees questions come with the page, so the
+  // question never fetches them itself (BR-69).
+  let masterDegrees: MasterDegreeChoices | null = null;
+  if (form && hasMasterDegreesField(form.activeVersion.schema?.fields)) {
+    masterDegrees = await loadMasterDegreeChoices().catch((error) => {
+      // The question then offers nothing but still shows a saved answer.
+      console.error("[CompanyFormPage] Error loading master degrees:", error);
+      return null;
+    });
+  }
+
   return (
     <CompanyFormClient
       eventId={eventId}
@@ -95,6 +108,7 @@ export default async function CompanyFormPage({ params }: { params: Promise<{ ev
       rep={rep}
       existingResponse={existingResponse}
       companies={companies}
+      masterDegrees={masterDegrees}
     />
   );
 }

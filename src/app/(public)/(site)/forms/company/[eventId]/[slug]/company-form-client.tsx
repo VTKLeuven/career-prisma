@@ -19,6 +19,7 @@ import { FormFieldRenderer } from "@/components/FormFieldRenderer";
 import { fieldDisplayLabel, formDisplayName, isInformationField, validateLinkedInAnswer } from "@/lib/form-fields";
 import { userFacingFormSubmitErrorMessage } from "@/lib/form-submit-errors";
 import { toast } from "sonner";
+import type { MasterDegreeChoices } from "@/lib/utils/master-degree-options";
 
 /** False while server rendering and hydrating, true after. */
 const subscribeNever = () => () => {};
@@ -89,6 +90,7 @@ export function CompanyFormClient({
   rep,
   existingResponse: initialResponse,
   companies,
+  masterDegrees,
 }: {
   eventId: string;
   slug: string;
@@ -97,6 +99,8 @@ export function CompanyFormClient({
   rep: CompanyFormRep | null;
   existingResponse: CompanyFormExistingResponse | null;
   companies: CompanyChoice[];
+  /** The options of its master-degrees questions, loaded by page.tsx (BR-69). */
+  masterDegrees: MasterDegreeChoices | null;
 }) {
   const router = useRouter();
   // formatDateTimeBE() formats in the local time zone, so the server (UTC in
@@ -658,6 +662,7 @@ export function CompanyFormClient({
                           onChange={(value) => handleFieldChange(field.name, value)}
                           error={errors[field.name]}
                           disabled={isDeadlinePassed || (!!existingResponse && !isEditing)}
+                          masterDegrees={masterDegrees}
                         />
                         {errors[field.name] && (
                           <p className="text-sm text-destructive">{errors[field.name]}</p>
