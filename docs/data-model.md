@@ -332,6 +332,26 @@ lists rather than junctions: a deleted master or faculty just stops matching.
 Several masters may share a programme; a single-choice field is then left
 empty rather than guessed.
 
+A `master-degrees` form question offers exactly the masters and faculties of
+`/admin/masters` and `/admin/faculties` (Education > Master categories) —
+nothing of its own (BR-69). There is no way to add a master to one form only,
+so the field's `options` strings, left over when a checkbox field was converted
+to `master-degrees`, are never offered; appending them is what listed
+"Nanoscience" twice. The options are loaded on the server with the form
+(`loadMasterDegreeChoices()` in `src/lib/masters-data.ts`, trimmed to
+`MasterDegreeChoices`) and passed to `FormFieldRenderer` as `masterDegrees`:
+`/forms/<slug>` gets them in `fetchPublicFormBySlugAction()`'s payload, the
+company form from its server `page.tsx`, the responses edit dialog from the
+masters its page already loads. The field does not fetch them itself.
+
+Answers store ids (`<master>`, `fac:<faculty>:<master>`, `fac:<faculty>`), so a
+master or faculty deleted or moved after an answer was saved leaves an answer
+no option matches. The field still shows it — ticked, or as the select's
+value — labelled with whatever still resolves plus "(no longer available)", and
+keeps it until the user unticks or replaces it; neither the form nor the
+server rejects it. Labels saved before answers held ids are matched to an
+option by name where one exists and otherwise shown the same way.
+
 Master `name` / `short_name` and faculty `name` are trimmed on every write
 (`toMasterWrite()` / `toFacultyWrite()` in `src/lib/repos/features.ts`), not
 when exported: the CSV exports print them as stored, and a leading space broke
@@ -347,13 +367,12 @@ about, for companies (BR-67). It is separate from `masters.modules`, the
 curriculum list `/our-students` prints inline. Staff fill it in per master in
 `/admin/masters`; when set, `StudyDirectionInfoButton`
 (`src/components/StudyDirectionInfoButton.tsx`) shows an info button that opens
-it in a dialog — next to each `master-degrees` form-field option that comes
-from `/api/masters` or, in by-faculty mode, `/api/faculties` (a master, or a
-faculty's master row, "Other" included; `FormFieldRenderer`, e.g. the company
+it in a dialog — next to each `master-degrees` form-field option (a master, or
+a faculty's master row, "Other" included; `FormFieldRenderer`, e.g. the company
 guide form; in single-choice mode only for the selected master) and beside each
-heading on `/our-students`. Legacy string options from the field's own
-`field.options` and faculty-only `fac:<id>` rows carry no description and so no
-button. Masters without one show no button. The sanitising policy (allowed tags, `href` only,
+heading on `/our-students`. Faculty-only `fac:<id>` rows and saved answers the
+field no longer offers carry no description and so no button. Masters without
+one show no button. The sanitising policy (allowed tags, `href` only,
 links forced to a new tab) lives once in `src/lib/study-direction-description.ts`,
 a module with no `server-only` and no DOMPurify import so both sides share it.
 `/our-students` sanitises on the server and passes `htmlIsSanitised`; the form

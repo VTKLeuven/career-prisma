@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useMemo } from "react";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
@@ -19,11 +19,12 @@ import { studyFieldOptions } from "@/lib/form-fields";
 import { fileMatchesAllowedTypes } from "@/lib/utils/file-types";
 import { toast } from "sonner";
 import { StudyDirectionInfoButton } from "@/components/StudyDirectionInfoButton";
+import type { MasterDegreeChoices } from "@/lib/utils/master-degree-options";
 
-/** `infoName` / `description` feed the study-direction info button; faculty-only and legacy options have neither. */
+/** `infoName` / `description` feed the study-direction info button; faculty-only options have neither. */
 type MasterOption = { value: string; label: string; infoName?: string; description?: string | null };
-type Master = { id: string; name: string; description?: string | null };
-type FacultyItem = { id: string; name: string; masters?: Array<{ master_id: Master | string | null } | Master>; faculty_master?: unknown[]; faculty_masters?: unknown[] };
+
+const NO_CHOICES: MasterDegreeChoices = { masters: [], faculties: [] };
 
 /** Normalize for matching: trim, collapse spaces, lowercase, strip content in brackets () [] {} */
 function normalizeForMatch(s: unknown): string {
@@ -36,86 +37,76 @@ function normalizeForMatch(s: unknown): string {
     .toLowerCase();
 }
 
-function buildMasterDegreeOptions(
-  masters: Master[],
-  faculties: FacultyItem[] | null,
-  includeFaculties: boolean
-): MasterOption[] {
-  if (!includeFaculties || !faculties || faculties.length === 0) {
-    // Master ids are Int columns; Select values and stored answers are strings.
-    return masters.map((m) => ({
-      value: String(m.id),
-      label: m.name ?? "",
-      infoName: m.name ?? "",
-      description: m.description ?? null,
-    }));
+const isOtherFaculty = (name: string) => /^others?$/i.test(name.trim());
+const facultyLabel = (name: string) => (isOtherFaculty(name) ? "Other" : `Fac. ${name}`);
+
+/**
+ * The question's options: the masters of Education > Master categories,
+ * grouped by faculty when the field asks for it. Nothing else -- not the
+ * field's own `options` strings (BR-69) -- so the list is exactly what the
+ * admin configured there.
+ */
+function buildMasterDegreeOptions(choices: MasterDegreeChoices, includeFaculties: boolean): MasterOption[] {
+  if (!includeFaculties || choices.faculties.length === 0) {
+    return choices.masters.map((m) => ({ value: m.id, label: m.name, infoName: m.name, description: m.description }));
   }
   // Sort: faculties with masters first, then those without, "Other" always last
-  const sortedFaculties = [...faculties].sort((a, b) => {
-    const aName = (a.name ?? "").trim();
-    const bName = (b.name ?? "").trim();
-    const aIsOther = /^others?$/i.test(aName);
-    const bIsOther = /^others?$/i.test(bName);
-    if (aIsOther && !bIsOther) return 1;
-    if (!aIsOther && bIsOther) return -1;
-    if (aIsOther && bIsOther) return 0;
-    const aMasters = (a.masters ?? a.faculty_master ?? a.faculty_masters ?? []) as unknown[];
-    const bMasters = (b.masters ?? b.faculty_master ?? b.faculty_masters ?? []) as unknown[];
-    const aHasMasters = aMasters.length > 0;
-    const bHasMasters = bMasters.length > 0;
-    if (aHasMasters && !bHasMasters) return -1;
-    if (!aHasMasters && bHasMasters) return 1;
-    return 0;
+  const sortedFaculties = [...choices.faculties].sort((a, b) => {
+    const aIsOther = isOtherFaculty(a.name);
+    const bIsOther = isOtherFaculty(b.name);
+    if (aIsOther !== bIsOther) return aIsOther ? 1 : -1;
+    if (aIsOther) return 0;
+    return Number(b.masters.length > 0) - Number(a.masters.length > 0);
   });
-  const options: MasterOption[] = [];
-  for (const faculty of sortedFaculties) {
-    const facultyName = faculty.name ?? "";
-    const isOther = /^others?$/i.test(facultyName.trim());
-    const mastersList = (faculty.masters ?? faculty.faculty_master ?? faculty.faculty_masters ?? []) as Array<{ master_id?: Master | string | null } | Master>;
-    const resolvedMasters: Master[] = mastersList
-      .map((item) => {
-        if (item && typeof item === "object" && "master_id" in item) {
-          const mid = (item as { master_id: Master | string | null }).master_id;
-          if (mid && typeof mid === "object" && "id" in mid) return mid as Master;
-          if (mid != null && typeof mid !== "object") return masters.find((m) => String(m.id) === String(mid)) ?? null;
-          return null;
-        }
-        return (item && typeof item === "object" && "id" in item) ? (item as Master) : null;
-      })
-      .filter((m): m is Master => m != null && typeof m === "object" && "id" in m && "name" in m);
-
-    if (resolvedMasters.length === 0) {
-      options.push({
-        value: `fac:${faculty.id}`,
-        label: isOther ? "Other" : `Fac. ${facultyName}`,
-      });
-    } else {
-      for (const m of resolvedMasters) {
-        // A faculty's nested master may be a trimmed object; the /api/masters row has the description.
-        const description =
-          m.description ?? masters.find((full) => String(full.id) === String(m.id))?.description ?? null;
-        options.push({
-          value: `fac:${faculty.id}:${m.id}`,
-          label: isOther ? `${facultyName} - ${m.name}` : `Fac. ${facultyName} - ${m.name}`,
-          infoName: m.name,
-          description,
-        });
-      }
+  return sortedFaculties.flatMap((faculty): MasterOption[] => {
+    if (faculty.masters.length === 0) {
+      return [{ value: `fac:${faculty.id}`, label: facultyLabel(faculty.name) }];
     }
+    return faculty.masters.map((m) => ({
+      value: `fac:${faculty.id}:${m.id}`,
+      label: isOtherFaculty(faculty.name) ? `${faculty.name} - ${m.name}` : `Fac. ${faculty.name} - ${m.name}`,
+      infoName: m.name,
+      description: m.description,
+    }));
+  });
+}
+
+/** Whether a saved answer is this option: its value, or (answers saved before ids) its label. */
+function answerIsOption(answer: string, option: MasterOption): boolean {
+  return (
+    answer === option.value ||
+    answer === option.label ||
+    normalizeForMatch(answer) === normalizeForMatch(option.value) ||
+    normalizeForMatch(answer) === normalizeForMatch(option.label)
+  );
+}
+
+/**
+ * The label for a saved answer the question no longer offers: its master or
+ * faculty was deleted, moved, or the field's "Add faculties" setting changed
+ * after the answer was saved. Answers store ids, not names, so a deleted row's
+ * name is gone; the answer is still shown, and kept, rather than dropped.
+ */
+function unavailableAnswerLabel(answer: string, choices: MasterDegreeChoices): string {
+  const master = (id: string) => choices.masters.find((m) => m.id === id);
+  const faculty = (id: string) => choices.faculties.find((f) => f.id === id);
+  let label: string;
+  const facMaster = answer.match(/^fac:([^:]+):([^:]+)$/);
+  const facOnly = answer.match(/^fac:([^:]+)$/);
+  if (facMaster) {
+    const f = faculty(facMaster[1]);
+    const m = master(facMaster[2]);
+    label = `${f ? `${facultyLabel(f.name)} - ` : ""}${m ? m.name : "Removed master"}`;
+  } else if (facOnly) {
+    const f = faculty(facOnly[1]);
+    label = f ? facultyLabel(f.name) : "Removed faculty";
+  } else if (/^\d+$/.test(answer) || /^[0-9a-f-]{36}$/i.test(answer)) {
+    label = master(answer)?.name ?? "Removed master";
+  } else {
+    // A label saved before answers held ids; it names itself.
+    label = answer;
   }
-  return dedupeByValue(options);
-}
-
-/** First option per `value` wins: two options with one value are indistinguishable and collide as React keys. */
-function dedupeByValue(options: MasterOption[]): MasterOption[] {
-  const seen = new Set<string>();
-  return options.filter((o) => (seen.has(o.value) ? false : (seen.add(o.value), true)));
-}
-
-/** The master part of a DB label: "Fac. X - Nanoscience" -> "Nanoscience"; a label without " - " is returned as is. */
-function masterNamePart(label: string): string {
-  const i = label.lastIndexOf(" - ");
-  return i === -1 ? label : label.slice(i + 3);
+  return `${label} (no longer available)`;
 }
 
 function MasterDegreesField({
@@ -124,88 +115,23 @@ function MasterDegreesField({
   onChange,
   error,
   disabled,
+  choices,
 }: {
   field: FormField;
   value: unknown;
   onChange: (value: unknown) => void;
   error?: string;
   disabled?: boolean;
+  choices: MasterDegreeChoices;
 }) {
-  const [masters, setMasters] = useState<Master[]>([]);
-  const [faculties, setFaculties] = useState<FacultyItem[] | null>(null);
-  const [loading, setLoading] = useState(true);
   const includeFaculties = field.masterDegreesIncludeFaculties ?? false;
   const isMultiple = field.masterDegreesMultiple ?? false;
-
-  useEffect(() => {
-    let cancelled = false;
-    async function load() {
-      try {
-        const [mastersRes, facultiesRes] = await Promise.all([
-          fetch("/api/masters"),
-          includeFaculties ? fetch("/api/faculties") : Promise.resolve(null),
-        ]);
-        if (cancelled) return;
-        const mastersData = await mastersRes.json();
-        setMasters(Array.isArray(mastersData) ? mastersData : []);
-        if (facultiesRes?.ok) {
-          const facultiesData = await facultiesRes.json();
-          setFaculties(Array.isArray(facultiesData) ? facultiesData : []);
-        } else {
-          setFaculties(null);
-        }
-      } catch {
-        if (!cancelled) setMasters([]);
-      } finally {
-        if (!cancelled) setLoading(false);
-      }
-    }
-    load();
-    return () => { cancelled = true; };
-  }, [includeFaculties]);
-
-  let options = buildMasterDegreeOptions(masters, faculties, includeFaculties);
-  const legacyOpts = (field.options ?? []).filter(
-    (o): o is string => typeof o === "string" && o.trim().length > 0
-  );
-  // When "Add faculties" is on but faculties API returned no faculty-formatted options, use field.options
-  const hasFacFormatFromApi = options.some((o) => /^fac\.\s/i.test(o.label.trim()));
-  if (includeFaculties && !hasFacFormatFromApi && legacyOpts.some((o) => /^fac\.\s/i.test(o.trim()))) {
-    options = legacyOpts.map((o) => ({ value: o, label: o }));
-  } else {
-    // A legacy string is dropped when it names an option already listed: its full
-    // label, or the master part of "Fac. X - <master>" (BR-69: "Nanoscience" twice).
-    // Only legacy strings are dropped; two DB rows with one name both stay listed.
-    const seenNormalized = new Set(
-      options.flatMap((o) => [normalizeForMatch(o.label), normalizeForMatch(masterNamePart(o.label))])
-    );
-    const seenValues = new Set(options.map((o) => o.value));
-    for (const leg of legacyOpts) {
-      const norm = normalizeForMatch(leg);
-      if (!seenNormalized.has(norm) && !seenValues.has(leg)) {
-        options = [...options, { value: leg, label: leg }];
-        seenNormalized.add(norm);
-      }
-    }
-  }
-
-  const inputClassName = error ? "border-destructive" : "";
-
-  // Match stored value by option value OR label (for migration from checkbox/select with same option names)
-  // Normalize spaces so "fac.  Architecture  -  X" matches "fac. Architecture - X"
-  const findOptionByValueOrLabel = (v: string) =>
-    options.find(
-      (o) =>
-        o.value === v ||
-        o.label === v ||
-        normalizeForMatch(o.value) === normalizeForMatch(v) ||
-        normalizeForMatch(o.label) === normalizeForMatch(v)
-    );
+  const options = useMemo(() => buildMasterDegreeOptions(choices, includeFaculties), [choices, includeFaculties]);
 
   // Normalize stored values from label format to value format (fac:facId:masterId) when loading
   // e.g. converted checkbox data ["Fac. X - Y"] -> ["fac:1:12"]
   useEffect(() => {
-    if (loading || options.length === 0) return;
+    if (options.length === 0) return;
     const items = Array.isArray(value) ? value : value != null && value !== "" ? [value] : [];
     const isCanonical = (s: string) => /^fac:[^:]+:[^:]+$/.test(s) || /^fac:[^:]+$/.test(s) || /^[0-9a-f-]{36}$/i.test(s);
     if (items.every((item) => isCanonical(String(item).trim()))) return;
@@ -214,13 +140,7 @@ function MasterDegreesField({
     for (const item of items) {
       const s = String(item).trim();
       if (!s) continue;
-      const opt = options.find(
-        (o) =>
-          o.value === s ||
-          o.label === s ||
-          normalizeForMatch(o.value) === normalizeForMatch(s) ||
-          normalizeForMatch(o.label) === normalizeForMatch(s)
-      );
+      const opt = options.find((o) => answerIsOption(s, o));
       if (opt) {
         normalized.push(opt.value);
         if (opt.value !== s) needsUpdate = true;
@@ -231,15 +151,20 @@ function MasterDegreesField({
     if (needsUpdate) {
       onChange(isMultiple ? normalized : normalized[0] ?? "");
     }
-  }, [loading, options.length, value, isMultiple, onChange]);
+  }, [options, value, isMultiple, onChange]);
 
-  if (loading) {
-    return (
-      <div className="text-sm text-muted-foreground py-2">Loading master degrees...</div>
-    );
-  }
+  const inputClassName = error ? "border-destructive" : "";
 
-  if (options.length === 0) {
+  const currentValues: string[] = Array.isArray(value)
+    ? (value as unknown[]).map((v) => String(v))
+    : value != null && value !== ""
+      ? [String(value)]
+      : [];
+  // Saved answers that match no option. Shown with a marker, and kept unless
+  // the user unticks or replaces them, so editing an old response loses nothing.
+  const unavailable = currentValues.filter((v) => !options.some((o) => answerIsOption(v, o)));
+
+  if (options.length === 0 && unavailable.length === 0) {
     return (
       <div className="text-sm text-muted-foreground py-2">
         No master degrees are configured. Ask an administrator to add masters and faculties.
@@ -248,38 +173,18 @@ function MasterDegreesField({
   }
 
   if (isMultiple) {
-    const currentValues: string[] = Array.isArray(value)
-      ? (value as unknown[]).map((v) => String(v))
-      : value != null && value !== ""
-        ? [String(value)]
-        : [];
     return (
       <div className="space-y-2">
         {options.map((opt, index) => {
-          const checked = currentValues.some(
-            (v) =>
-              v === opt.value ||
-              v === opt.label ||
-              normalizeForMatch(v) === normalizeForMatch(opt.value) ||
-              normalizeForMatch(v) === normalizeForMatch(opt.label)
-          );
+          const checked = currentValues.some((v) => answerIsOption(v, opt));
           return (
             <div key={opt.value} className="flex items-center space-x-2">
               <Checkbox
                 id={`${field.id}-${index}`}
                 checked={checked}
                 onCheckedChange={(isChecked) => {
-                  const matchesOpt = (val: string) =>
-                    val === opt.value ||
-                    val === opt.label ||
-                    normalizeForMatch(val) === normalizeForMatch(opt.value) ||
-                    normalizeForMatch(val) === normalizeForMatch(opt.label);
-                  if (isChecked === true) {
-                    const without = currentValues.filter((v) => !matchesOpt(v));
-                    onChange([...without, opt.value]);
-                  } else {
-                    onChange(currentValues.filter((v) => !matchesOpt(v)));
-                  }
+                  const without = currentValues.filter((v) => !answerIsOption(v, opt));
+                  onChange(isChecked === true ? [...without, opt.value] : without);
                 }}
                 disabled={disabled}
               />
@@ -291,23 +196,38 @@ function MasterDegreesField({
             </div>
           );
         })}
+        {unavailable.map((v, index) => (
+          <div key={`unavailable:${v}`} className="flex items-center space-x-2">
+            <Checkbox
+              id={`${field.id}-unavailable-${index}`}
+              checked
+              onCheckedChange={(isChecked) => {
+                if (isChecked !== true) onChange(currentValues.filter((cv) => cv !== v));
+              }}
+              disabled={disabled}
+            />
+            <Label
+              htmlFor={`${field.id}-unavailable-${index}`}
+              className="text-sm font-normal cursor-pointer text-muted-foreground"
+            >
+              {unavailableAnswerLabel(v, choices)}
+            </Label>
+          </div>
+        ))}
       </div>
     );
   }
 
-  const strValue = value != null && value !== "" ? String(value) : "";
+  const strValue = currentValues[0] ?? "";
   const EMPTY_SENTINEL = "__empty__";
   const hasEmpty = !field.required;
-  const matchingOption = strValue ? findOptionByValueOrLabel(strValue) : null;
+  const matchingOption = strValue ? options.find((o) => answerIsOption(strValue, o)) : undefined;
   const selectValue =
     strValue === ""
       ? (hasEmpty ? EMPTY_SENTINEL : undefined)
       : matchingOption
         ? matchingOption.value
         : strValue;
-
-  // One info button for the chosen option; none until something is selected.
-  const selectedOption = selectValue ? options.find((o) => o.value === selectValue) : undefined;
 
   return (
     <div className="flex items-center gap-1">
@@ -328,15 +248,16 @@ function MasterDegreesField({
               {opt.label}
             </SelectItem>
           ))}
-          {strValue && !options.some((o) => o.value === strValue) && (
-            <SelectItem value={strValue}>{strValue}</SelectItem>
+          {strValue && !matchingOption && (
+            <SelectItem value={strValue}>{unavailableAnswerLabel(strValue, choices)}</SelectItem>
           )}
         </SelectContent>
       </Select>
-      {selectedOption && (
+      {/* One info button for the chosen option; none until something is selected. */}
+      {matchingOption && (
         <StudyDirectionInfoButton
-          name={selectedOption.infoName ?? selectedOption.label}
-          description={selectedOption.description}
+          name={matchingOption.infoName ?? matchingOption.label}
+          description={matchingOption.description}
         />
       )}
     </div>
@@ -451,12 +372,18 @@ export function FormFieldRenderer({
   onChange,
   error,
   disabled = false,
+  masterDegrees,
 }: {
   field: FormField;
   value: unknown;
   onChange: (value: unknown) => void;
   error?: string;
   disabled?: boolean;
+  /**
+   * The options of a master-degrees field, loaded on the server with the form
+   * (`loadMasterDegreeChoices()`). Without them the field offers nothing.
+   */
+  masterDegrees?: MasterDegreeChoices | null;
 }) {
   const inputClassName = error ? "border-destructive" : "";
 
@@ -614,6 +541,7 @@ export function FormFieldRenderer({
           onChange={onChange}
           error={error}
           disabled={disabled}
+          choices={masterDegrees ?? NO_CHOICES}
         />
       );
 

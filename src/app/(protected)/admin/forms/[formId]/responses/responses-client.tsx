@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { useState, useEffect, useCallback, useRef } from "react";
+import { useState, useEffect, useCallback, useRef, useMemo } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { fetchFormResponsesPageAction, fetchAllFormResponsesAction, deleteFormResponseAction, updateFormResponseAction, initializeAttendantUuidsAction, archiveDuplicateFormResponsesAction, fetchAllFormResponsesForAllVersionsAction, updateFormVersionAction, fetchCompanyIdsMissingFormResponseAction } from "@/app/actions/forms";
@@ -49,7 +49,7 @@ import { CSV_UTF8_BOM } from "@/lib/utils/slugify";
 import { FormFieldRenderer } from "@/components/FormFieldRenderer";
 import { getFileUrl } from "@/components/Images";
 import NextImage from "next/image";
-import { resolveMasterDegreeValueToDisplayLabel, normalizeFaculties, type FacultyItem } from "@/lib/utils/master-degree-options";
+import { resolveMasterDegreeValueToDisplayLabel, normalizeFaculties, toMasterDegreeChoices, type FacultyItem } from "@/lib/utils/master-degree-options";
 import type { Master } from "@/lib/schema";
 import { PageHeader } from "@/components/admin/PageHeader";
 import { DataTable } from "@/components/admin/DataTable";
@@ -98,6 +98,11 @@ export function FormResponsesClient({ formId, initialData }: { formId: string; i
   const [archivingDuplicates, setArchivingDuplicates] = useState(false);
   const [mastersForDisplay, setMastersForDisplay] = useState<Master[]>(initialData.masters);
   const [facultiesForDisplay, setFacultiesForDisplay] = useState<FacultyItem[]>(initialData.faculties);
+  // The edit dialog's master-degrees questions offer exactly these (BR-69).
+  const masterDegreeChoices = useMemo(
+    () => toMasterDegreeChoices(mastersForDisplay, facultiesForDisplay),
+    [mastersForDisplay, facultiesForDisplay]
+  );
   const [viewMode, setViewMode] = useState<"submissions" | "incomplete">("submissions");
   const [incompleteCompanies, setIncompleteCompanies] = useState<Array<{ id: string; name: string; salesperson: string; optionName: string }>>([]);
   const [loadingIncompleteCompanies, setLoadingIncompleteCompanies] = useState(false);
@@ -2624,6 +2629,7 @@ export function FormResponsesClient({ formId, initialData }: { formId: string; i
                                 value={fieldValue}
                                 onChange={(v) => setEditFormData(prev => ({ ...prev, [field.name]: v }))}
                                 disabled={false}
+                                masterDegrees={masterDegreeChoices}
                               />
                             )}
                           </div>
