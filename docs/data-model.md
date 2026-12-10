@@ -237,7 +237,12 @@ VTK salesperson, not to the company.
   answer, and `answerFields()` / `isInformationField()` in
   `src/lib/form-fields.ts` keep it out of the responses table, the CSV export,
   the response editor and the CV book, floorplan and scanning-column pickers;
-  use them wherever a new screen lists a form's answers. **Duplicate** in the admin forms list
+  use them wherever a new screen lists a form's answers. The `linkedin` field is the only link-typed
+  field. Its answer is stored with a scheme: `normalizeUrlAnswer()` adds
+  `https://` when one is missing (`linkedin.com/in/x`) and refuses anything
+  that is not an http(s) link, on the form pages and again in
+  `submitFormResponseAction` (BR-71). The LinkedIn-profile shape is checked
+  on the form pages only, as before. **Duplicate** in the admin forms list
   (`duplicateForm()`) copies the form row and every version, never the
   responses; the copy is disabled, named "<name> (copy)" / "(copy 2)" … with
   slug `<slug>-copy` / `-copy-2` …. The version active on the source stays
