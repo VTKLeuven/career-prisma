@@ -43,6 +43,8 @@ import {
 } from "@/lib/form-fields";
 import { setEventRegistrationLink } from "@/lib/repos/event-page";
 import { formPath } from "@/lib/site-path";
+import { hasMasterDegreesField, loadMasterDegreeChoices } from "@/lib/masters-data";
+import type { MasterDegreeChoices } from "@/lib/utils/master-degree-options";
 
 /**
  * When a form's active version is an event's registration form, points that
@@ -1251,6 +1253,17 @@ export async function fetchPublicFormBySlugAction(slug: string) {
       }
     }
 
+    // The options of its master-degrees questions travel with the form (BR-69).
+    let masterDegrees: MasterDegreeChoices | null = null;
+    if (hasMasterDegreesField(versionFields)) {
+      try {
+        masterDegrees = await loadMasterDegreeChoices();
+      } catch (error) {
+        // The question then offers nothing but still shows a saved answer.
+        console.error('[fetchPublicFormBySlugAction] Error loading master degrees:', error);
+      }
+    }
+
     // If student is logged in, fetch their existing response (any version) for prefill/version-upgrade
     let existingResponse: { id: string; form_version_id: string; data: Record<string, unknown>; attendant_uuid?: string } | null = null;
     if (studentId) {
@@ -1318,6 +1331,7 @@ export async function fetchPublicFormBySlugAction(slug: string) {
       studentEmail, // Student email if authenticated (for pre-filling form fields)
       studyPrefill, // Starting answers for study fields, keyed by field name (empty unless a student is signed in)
       existingResponse, // Student's latest response (any version) - for version-upgrade flow
+      masterDegrees, // Options of the master-degrees questions; null when the form has none
     };
   } catch (error) {
     // Log detailed error for debugging

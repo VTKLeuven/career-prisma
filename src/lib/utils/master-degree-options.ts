@@ -98,6 +98,57 @@ export function buildMasterDegreeOptionsForForm(
   return options;
 }
 
+/** One master as a master-degrees question offers it. Ids are strings, like the stored answers. */
+export type MasterDegreeChoice = { id: string; name: string; description: string | null };
+
+/**
+ * What a master-degrees question offers: the masters and faculties of
+ * Education > Master categories, and nothing else. The server loads it with
+ * the form (`loadMasterDegreeChoices()` in `lib/masters-data.ts`) so the
+ * question never fetches it itself, and never adds options of its own --
+ * a field's `options` strings left over from a converted checkbox field are
+ * not choices (BR-69).
+ */
+export type MasterDegreeChoices = {
+  masters: MasterDegreeChoice[];
+  faculties: Array<{ id: string; name: string; masters: MasterDegreeChoice[] }>;
+};
+
+/**
+ * Trims masters and (normalized) faculties to `MasterDegreeChoices`. A
+ * faculty's masters are looked up in `masters` by id, so every option is a
+ * row of the masters table: a junction row whose master was deleted (its
+ * `master_id` is set to null) offers nothing, and a junction row listed twice
+ * is still one master.
+ */
+export function toMasterDegreeChoices(
+  masters: Master[],
+  faculties: FacultyItem[] | null
+): MasterDegreeChoices {
+  const choices = masters.map((m) => ({
+    id: String(m.id),
+    name: m.name ?? "",
+    description: m.description ?? null,
+  }));
+  const byId = new Map(choices.map((m) => [m.id, m]));
+  return {
+    masters: choices,
+    faculties: (faculties ?? []).map((f) => {
+      const ids = new Set<string>();
+      for (const item of f.masters ?? []) {
+        const mid = item && typeof item === "object" && "master_id" in item ? item.master_id : item;
+        const id = mid && typeof mid === "object" ? mid.id : mid;
+        if (id != null && byId.has(String(id))) ids.add(String(id));
+      }
+      return {
+        id: String(f.id),
+        name: f.name ?? "",
+        masters: [...ids].map((id) => byId.get(id)!),
+      };
+    }),
+  };
+}
+
 function extractItemString(item: unknown): string | null {
   if (item == null) return null;
   if (typeof item === "string" && item.trim()) return item.trim();

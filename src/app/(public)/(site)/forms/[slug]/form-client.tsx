@@ -17,6 +17,7 @@ import { FormFieldRenderer } from "@/components/FormFieldRenderer";
 import { userFacingFormSubmitErrorMessage } from "@/lib/form-submit-errors";
 import { fieldDisplayLabel, validateLinkedInAnswer } from "@/lib/form-fields";
 import { toast } from "sonner";
+import type { MasterDegreeChoices } from "@/lib/utils/master-degree-options";
 
 export type PublicForm = {
   id: string;
@@ -41,6 +42,8 @@ export type PublicForm = {
   studyPrefill?: Record<string, string | string[]>;
   /** Student's latest response (any version) - for version-upgrade or editing */
   existingResponse?: { id: string; form_version_id: string; data: Record<string, unknown>; attendant_uuid?: string } | null;
+  /** Options of the master-degrees questions, loaded with the form; null when it has none. */
+  masterDegrees?: MasterDegreeChoices | null;
 };
 
 /**
@@ -411,6 +414,7 @@ export function PublicFormClient({ initialForm }: { initialForm: PublicForm | nu
                           onChange={(value) => handleFieldChange(field.name, value)}
                           error={errors[field.name]}
                           disabled={isDeadlinePassed || isFormFull}
+                          masterDegrees={form.masterDegrees}
                         />
                         {errors[field.name] && (
                           <p className="text-sm text-destructive">{errors[field.name]}</p>
