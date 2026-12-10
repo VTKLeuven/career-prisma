@@ -353,6 +353,16 @@ export async function fetchCompanyIdsMissingFormResponseAction(formVersionId: st
   return (missing ?? []).map((c) => c.id);
 }
 
+/** The responses page's completed / incomplete company counts; see getCompanyFormCompletionStats(). */
+export async function fetchCompanyFormCompletionStatsAction(
+  scope: { formId: string } | { versionId: string },
+  statsVersionId: string
+) {
+  await requireAdminUser();
+  const { getCompanyFormCompletionStats } = await import("@/lib/repos/forms");
+  return getCompanyFormCompletionStats(scope, statsVersionId);
+}
+
 /** A form and its versions, for the responses page -- one round trip. */
 export async function fetchFormWithVersionsAction(formId: string) {
   await requireAdminUser();

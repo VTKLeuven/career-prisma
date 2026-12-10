@@ -572,8 +572,10 @@ export async function listFormResponses(formVersionId: string, opts?: {
       where: { form_version_id: versionId, ...NOT_ARCHIVED },
       include: RESPONSE_INCLUDE,
       orderBy: { submitted_at: "desc" },
-      take: limit,
-      skip: (page - 1) * limit,
+      // Callers pass limit: -1 to mean "everything". Passed through as
+      // `take: -1`, Prisma reads it as "the last row" and returns one response,
+      // which is what the single-version CSV export and QR stats used to get.
+      ...(limit > 0 ? { take: limit, skip: (page - 1) * limit } : {}),
     })) as unknown as FormResponse[];
   } catch (error) {
     console.error("Error listing form responses:", error);
@@ -2266,6 +2268,69 @@ export async function listCompaniesMissingFormResponse(
         : attendingSince ?? optionSince;
     return { ...company, assigned_at };
   });
+}
+
+/**
+ * The responses page's "Company Completion Status" cards, for the company form
+ * version `statsVersionId`:
+ *
+ * - `completed`: companies with a live response in `scope` (the whole form, or
+ *   one version), whether or not the version asks for them.
+ * - `incomplete`: companies of the version's `event_id`, narrowed to those
+ *   holding one of its `option_ids` when it names any, without such a response.
+ *
+ * Counted here because the browser used to download every company of the event
+ * (with the full company include) and every response of the form just to count
+ * them. Null when the version is not a company form linked to an event.
+ */
+export async function getCompanyFormCompletionStats(
+  scope: { formId: string } | { versionId: string },
+  statsVersionId: string
+): Promise<{ completed: number; incomplete: number } | null> {
+  const versionId = num(statsVersionId);
+  if (versionId == null) return null;
+  const version = await prisma.formVersion.findUnique({ where: { id: versionId }, select: { metadata: true } });
+  const metadata = (version?.metadata ?? null) as FormMetadata | null;
+  const eventId = metadata?.event_id ? String(metadata.event_id) : "";
+  if (!metadata?.is_company_form || !UUID_PATTERN.test(eventId)) return null;
+
+  const scopeId = num("formId" in scope ? scope.formId : scope.versionId);
+  if (scopeId == null) return null;
+  const inScope: Prisma.FormResponseWhereInput =
+    "formId" in scope ? { formVersion: { form_id: scopeId } } : { form_version_id: scopeId };
+  const responded: Prisma.FormResponseWhereInput = { AND: [NOT_ARCHIVED, inScope] };
+
+  // Option ids are stored as typed by the editor; anything that is not a uuid
+  // could never match and would make Postgres reject the whole query.
+  const namesOptions = Array.isArray(metadata.option_ids) && metadata.option_ids.length > 0;
+  const optionIds = (namesOptions ? metadata.option_ids! : []).map((o) => String(o)).filter((o) => UUID_PATTERN.test(o));
+
+  const attending = await attendingCompaniesWhere(eventId);
+  const academicYearId = attending.companyCareerEventOptions.some.academic_year_id;
+
+  const [completed, incomplete] = await Promise.all([
+    prisma.formResponse
+      .groupBy({ by: ["company_id"], where: { AND: [responded, { company_id: { not: null } }] } })
+      .then((groups) => groups.length),
+    namesOptions && optionIds.length === 0
+      ? Promise.resolve(0)
+      : prisma.company.count({
+          where: {
+            AND: [
+              attending,
+              optionIds.length > 0
+                ? {
+                    companyCareerEventOptions: {
+                      some: { academic_year_id: academicYearId, status: "sold", career_event_option_id: { in: optionIds } },
+                    },
+                  }
+                : {},
+              { formResponses: { none: responded } },
+            ],
+          },
+        }),
+  ]);
+  return { completed, incomplete };
 }
 
 /** A form with automatic reminders switched on, and what the cron needs of it. */

@@ -38,6 +38,8 @@ type FormSummary = {
     to: string[];
     /** The company's assigned salesperson, copied on every mail. */
     cc: string[];
+    /** Replies go to the assigned salesperson; absent without one. */
+    replyTo?: string;
     subject: string;
     html: string;
   } | null;
@@ -53,8 +55,9 @@ type FormSummary = {
  * automatic reminder (`form_reminder_sends`) is (selectDueCompanies()).
  * Each company is mailed through its primary contact, or every active or
  * invited representative when it has none (BR-66), with the company's
- * assigned salesperson in cc; a company with nobody to mail is skipped and
- * counted, and tried again on the next run.
+ * assigned salesperson in cc and as Reply-To, so a company answering the
+ * reminder reaches them rather than the sender mailbox; a company with
+ * nobody to mail is skipped and counted, and tried again on the next run.
  *
  * Must be called once a day by the external scheduler with
  * `Authorization: Bearer $CRON_SECRET`; the interval is counted in days, so
@@ -177,6 +180,7 @@ export async function GET(request: NextRequest) {
             companyName: first.name,
             to: recipients.map((r) => r.email),
             cc: ccFor(first.id),
+            replyTo: salespeople.get(first.id),
             subject: email.subject,
             html: email.html,
           };
@@ -197,11 +201,12 @@ export async function GET(request: NextRequest) {
           }
 
           const cc = ccFor(company.id);
+          const replyTo = salespeople.get(company.id);
           let sent = 0;
           for (const rep of recipients) {
             const email = render(company.name ?? "", rep);
             try {
-              await sendEmail({ to: rep.email, cc, subject: email.subject, html: email.html });
+              await sendEmail({ to: rep.email, cc, replyTo, subject: email.subject, html: email.html });
               sent++;
             } catch (err) {
               counts.failedEmails++;

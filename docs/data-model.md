@@ -316,8 +316,9 @@ was added, and activating a new version restarts the wait for companies not
 yet reminded. Manual reminders do not wait. One mail per recipient
 from `companyPrimaryContactRecipients()`, each with the company's assigned
 salesperson (`companies.salesperson_id`, when their account is active or
-invited) in cc (`companySalespersonEmails()`); the manual reminders cc them
-the same way. A company reminded through several representatives therefore
+invited) in cc and as Reply-To (`companySalespersonEmails()`), so a reply
+reaches them instead of the sender mailbox; without one the mail has no
+Reply-To. The manual reminders cc them and set Reply-To the same way. A company reminded through several representatives therefore
 gives its salesperson one copy per representative. Enabling reminders on a
 form that has been open a while therefore mails every company still missing
 whose sale is old enough on the next daily run. The template's tags are
