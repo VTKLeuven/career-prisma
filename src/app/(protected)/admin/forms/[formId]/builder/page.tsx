@@ -59,8 +59,8 @@ import {
 import type { Form, FormVersion, FormField, FormSchema } from "@/lib/schema";
 import { parseAllowedFileTypes } from "@/lib/utils/file-types";
 import { isInformationField, studyFieldOptions } from "@/lib/form-fields";
-import { SimpleRichTextEditor } from "@/components/admin/SimpleRichTextEditor";
 import { FormInformationText } from "@/components/FormInformationText";
+import { MarkdownEditor } from "@/components/admin/MarkdownEditor";
 import Link from "next/link";
 import { getFileUrl } from "@/components/Images";
 import NextImage from "next/image";
@@ -109,19 +109,6 @@ function FieldTypeIcon({ type, className }: { type: FieldType; className?: strin
 const STUDY_FIELD_TITLES: Partial<Record<FieldType, string>> = {
   "study-programme": "Study programme",
   "study-year": "Study year",
-};
-
-/**
- * An information field keeps its content as HTML in `description`; every other
- * type shows `description` as plain text. Switching an information field to a
- * question keeps the words and drops the tags. DOMParser builds an inert
- * document, so nothing in the HTML runs.
- */
-const htmlToPlainText = (html: string | undefined): string | undefined => {
-  if (!html) return html;
-  const doc = new DOMParser().parseFromString(html, "text/html");
-  doc.querySelectorAll("p, li, br").forEach((el) => el.append("\n"));
-  return (doc.body.textContent ?? "").replace(/\n{3,}/g, "\n\n").trim() || undefined;
 };
 
 /**
@@ -708,8 +695,6 @@ function FieldEditor({
                     } else if (newType === "information") {
                       // Not a question: nothing to require and no input to hold a placeholder.
                       onUpdate({ type: newType, required: false, placeholder: undefined });
-                    } else if (isInformationField(field)) {
-                      onUpdate({ type: newType, description: htmlToPlainText(field.description) });
                     } else {
                       onUpdate({ type: newType });
                     }
@@ -945,16 +930,16 @@ function FieldEditor({
 
             {isInformationField(field) ? (
               <div className="space-y-1">
-                <Label>Information</Label>
-                <SimpleRichTextEditor
+                <Label htmlFor={`field-${index}-information`}>Information</Label>
+                <MarkdownEditor
+                  id={`field-${index}-information`}
                   value={field.description ?? ""}
-                  onChange={(html) => onUpdate({ description: html || undefined })}
-                  placeholder="Text shown to the people filling in the form..."
-                  ariaLabel="Information"
+                  onChange={(markdown) => onUpdate({ description: markdown || undefined })}
+                  placeholder="Text shown to the people filling in the form. Use the buttons above or write Markdown."
                 />
                 <p className="text-xs text-muted-foreground">
-                  Shown in the form as text; it asks nothing and stores no answer. Add links with the
-                  link button, or type or paste a web address. Links open in a new tab.
+                  Shown in the form as text; it asks nothing and stores no answer. Web and e-mail addresses
+                  become links by themselves; links open in a new tab.
                 </p>
               </div>
             ) : (
@@ -1199,7 +1184,7 @@ function FormFieldPreview({ field }: { field: FormField }) {
       );
     case "information":
       return field.description ? (
-        <FormInformationText html={field.description} />
+        <FormInformationText markdown={field.description} />
       ) : (
         <div className="flex items-center gap-2 text-sm text-muted-foreground">
           <FieldTypeIcon type={field.type} className="h-4 w-4" />

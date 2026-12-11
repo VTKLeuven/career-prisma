@@ -1,88 +1,67 @@
-"use client";
-
-import { useEffect, useState } from "react";
-import { sanitizeStudyDirectionDescription } from "@/lib/study-direction-description";
+import Markdown, { defaultUrlTransform, type Components } from "react-markdown";
+import remarkBreaks from "remark-breaks";
+import remarkGfm from "remark-gfm";
 import { cn } from "@/lib/utils";
 
-/** A web address in running text. Only http(s): the scheme is part of the match. */
-const BARE_URL = /https?:\/\/[^\s<>"]+/g;
+/**
+ * What an information block may contain. Images are left out on purpose; any
+ * other element (a GFM table, say) is unwrapped to its text.
+ */
+const ALLOWED_ELEMENTS = [
+  "p", "br", "strong", "em", "del", "a", "ul", "ol", "li",
+  "blockquote", "code", "pre", "hr", "h1", "h2", "h3", "h4",
+];
+
+/** A bare e-mail address written as a link target: `[mail us](jobs@vtk.be)`. */
+const EMAIL = /^[^\s@/]+@[^\s@/]+\.[^\s@/]+$/;
 
 /**
- * Turns web addresses written as plain text into links, for text that did not
- * come through the editor's autolink (a description kept when an admin
- * switched a question to an information field, say). Runs in the browser on
- * already sanitised HTML; it only adds `<a>`s whose href is the matched
- * http(s) address, so it cannot introduce another scheme.
+ * react-markdown's default transform already empties unsafe URLs
+ * (`javascript:` and every scheme other than http(s), mailto and a few
+ * harmless ones). On top of that, a target written without a scheme
+ * (`[site](vtk.be)`) means a web address, not a path on this site.
  */
-function linkifyBareUrls(html: string): string {
-  const template = document.createElement("template");
-  template.innerHTML = html;
-  const walker = document.createTreeWalker(template.content, NodeFilter.SHOW_TEXT);
-  const textNodes: Text[] = [];
-  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-    if (!node.parentElement?.closest("a")) textNodes.push(node as Text);
-  }
-  for (const node of textNodes) {
-    const text = node.data;
-    const parts = document.createDocumentFragment();
-    let last = 0;
-    for (const match of text.matchAll(BARE_URL)) {
-      // Punctuation closing a sentence is not part of the address.
-      const url = match[0].replace(/[.,;:!?)\]]+$/, "");
-      const start = match.index;
-      parts.append(text.slice(last, start));
-      const a = document.createElement("a");
-      a.href = url;
-      a.textContent = url;
-      a.target = "_blank";
-      a.rel = "noopener noreferrer";
-      parts.append(a);
-      last = start + url.length;
-    }
-    if (last === 0) continue;
-    parts.append(text.slice(last));
-    node.replaceWith(parts);
-  }
-  return template.innerHTML;
+function linkUrl(url: string): string {
+  const safe = defaultUrlTransform(url);
+  if (!safe || /^[a-z][a-z0-9+.-]*:/i.test(safe) || /^[/#?]/.test(safe)) return safe;
+  return EMAIL.test(safe) ? `mailto:${safe}` : `https://${safe}`;
 }
 
+const components: Components = {
+  // A new tab, so following a link never loses a half-filled form. A link
+  // whose URL was refused is left as its text, not an empty href.
+  a: ({ href, children }) =>
+    href ? (
+      <a href={href} target="_blank" rel="noopener noreferrer">
+        {children}
+      </a>
+    ) : (
+      <>{children}</>
+    ),
+};
+
 /**
- * The content of an `information` form field (BR-70): rich text an admin wrote
- * in the form builder, with links, shown to the people filling in the form.
+ * The content of an `information` form field (BR-70): Markdown an admin wrote
+ * in the form builder, shown to the people filling in the form.
  *
- * It goes through the same policy as a master's description
- * (`lib/study-direction-description.ts`), which fits for the same reason: it
- * is read in the middle of a form, so only harmless formatting and `href`
- * survive, DOMPurify drops `javascript:` and other unsafe URLs, and every link
- * opens in a new tab so following it never loses a half-filled form.
- *
- * DOMPurify is loaded with a dynamic import(), as in StudyDirectionInfoButton,
- * so it only ships to forms that have an information field. Until it has
- * loaded (and during server rendering) nothing is shown: unsanitised HTML is
- * never put in the page.
+ * Raw HTML in the Markdown is never rendered, so the text needs no sanitiser.
+ * GFM turns bare web and e-mail addresses into links, and remark-breaks makes
+ * a single Enter a line break, as admins expect from a plain textarea.
  */
-export function FormInformationText({ html, className }: { html?: string | null; className?: string }) {
-  // Keyed by the source text so an edit in the builder preview is never shown stale.
-  const [sanitised, setSanitised] = useState<{ source: string; html: string } | null>(null);
-
-  useEffect(() => {
-    if (!html || sanitised?.source === html) return;
-    let cancelled = false;
-    import("isomorphic-dompurify").then(({ default: DOMPurify }) => {
-      if (cancelled) return;
-      setSanitised({ source: html, html: linkifyBareUrls(sanitizeStudyDirectionDescription(DOMPurify, html)) });
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [html, sanitised]);
-
-  if (!html || !html.trim()) return null;
+export function FormInformationText({ markdown, className }: { markdown?: string | null; className?: string }) {
+  if (!markdown || !markdown.trim()) return null;
 
   return (
-    <div
-      className={cn("prose prose-sm max-w-none text-neutral-700 min-h-5", className)}
-      dangerouslySetInnerHTML={{ __html: sanitised?.source === html ? sanitised.html : "" }}
-    />
+    <div className={cn("prose prose-sm max-w-none text-neutral-700 min-h-5", className)}>
+      <Markdown
+        remarkPlugins={[remarkGfm, remarkBreaks]}
+        allowedElements={ALLOWED_ELEMENTS}
+        unwrapDisallowed
+        urlTransform={linkUrl}
+        components={components}
+      >
+        {markdown}
+      </Markdown>
+    </div>
   );
 }

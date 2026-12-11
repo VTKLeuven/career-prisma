@@ -458,7 +458,7 @@ export type FormField = {
   id: string;
   name: string;
   label: string;
-  /** `information` is not a question: it shows `description` (rich text) and collects no answer. */
+  /** `information` is not a question: it shows `description` (Markdown) and collects no answer. */
   type: 'text' | 'textarea' | 'email' | 'number' | 'select' | 'checkbox' | 'radio' | 'file' | 'date' | 'date-range' | 'time' | 'linkedin' | 'master-degrees' | 'study-programme' | 'study-year' | 'information';
   required?: boolean;
   placeholder?: string;
@@ -474,7 +474,7 @@ export type FormField = {
   layout?: 'full' | 'half' | 'third' | 'two-thirds'; // Field width layout
   multiple?: boolean; // For file fields - allow multiple file uploads; for study-programme/study-year - checkboxes instead of a single select
   image?: string; // Directus file ID for field image (useful for material-related forms)
-  description?: string; // Description text to show with the field; HTML from the rich-text editor for `information` fields
+  description?: string; // Description text to show with the field; Markdown for `information` fields
   /** For master-degrees: allow selecting multiple masters (checkbox mode) */
   masterDegreesMultiple?: boolean;
   /** For master-degrees: show options grouped by faculty (fac. {faculty} - {master}) */

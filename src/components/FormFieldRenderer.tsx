@@ -558,7 +558,7 @@ export function FormFieldRenderer({
     case "information":
       // Not a question: the field's content is its rich-text description, and
       // there is no input, so no value is ever set for it.
-      return <FormInformationText html={field.description} />;
+      return <FormInformationText markdown={field.description} />;
 
     case "study-programme":
     case "study-year":

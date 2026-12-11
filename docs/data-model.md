@@ -227,13 +227,14 @@ VTK salesperson, not to the company.
   retired field type: the builder no longer offers it, but it still renders
   for forms that already had it. An `information` field (BR-70) asks
   nothing: it is text for the people filling in the form, with links. Its
-  content is HTML from the builder's rich-text editor, kept in the field's
-  existing `description` (its `label` is an optional heading), so it needs no
-  column of its own. It is rendered through the same DOMPurify policy as a
-  master's description (`lib/study-direction-description.ts`: harmless tags
-  and `href` only, unsafe URLs such as `javascript:` dropped, links open in a
-  new tab) by `FormInformationText`, which also turns http(s) addresses left
-  as plain text into links. It is never required and stores no
+  content is Markdown typed in the builder, kept in the field's existing
+  `description` (its `label` is an optional heading), so it needs no column
+  of its own. `FormInformationText` renders it with `react-markdown`
+  (GFM, and a single Enter is a line break): raw HTML is never rendered,
+  images are dropped, unsafe URLs such as `javascript:` are emptied, a link
+  target without a scheme gets `https://` (or `mailto:` for an e-mail
+  address), bare web and e-mail addresses become links, and links open in a
+  new tab. It is never required and stores no
   answer, and `answerFields()` / `isInformationField()` in
   `src/lib/form-fields.ts` keep it out of the responses table, the CSV export,
   the response editor and the CV book, floorplan and scanning-column pickers;
