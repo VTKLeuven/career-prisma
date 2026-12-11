@@ -20,6 +20,8 @@ import {
 } from "@/app/actions/cv-book";
 import type { CVBook, AcademicYear } from "@/lib/schema";
 import type { StudentCVData, StudentCVGroup } from "@/lib/repos/cv-book";
+import { describeSkipReason, type CVBookSkippedResponses } from "@/lib/cv-book-mapping";
+import Link from "next/link";
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/components/ui/accordion";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -37,7 +39,7 @@ import {
   AlertDialogTitle,
   AlertDialogTrigger,
 } from "@/components/ui/alert-dialog";
-import { Check, X, Trash2, Eye, EyeOff } from "lucide-react";
+import { Check, X, Trash2, Eye, EyeOff, AlertTriangle } from "lucide-react";
 import { PageHeader } from "@/components/admin/PageHeader";
 
 export default function CVBookScreeningPage() {
@@ -50,6 +52,7 @@ export default function CVBookScreeningPage() {
   const [selectedYearId, setSelectedYearId] = useState<string>("");
   const [selectedCVBook, setSelectedCVBook] = useState<CVBook | null>(null);
   const [studentGroups, setStudentGroups] = useState<StudentCVGroup[]>([]);
+  const [skipped, setSkipped] = useState<CVBookSkippedResponses | null>(null);
   const [loadingStudents, setLoadingStudents] = useState(false);
   const [editingStudy, setEditingStudy] = useState<string | null>(null);
   const [studyInput, setStudyInput] = useState("");
@@ -105,6 +108,7 @@ export default function CVBookScreeningPage() {
       if (!selectedYearId) {
         setSelectedCVBook(null);
         setStudentGroups([]);
+        setSkipped(null);
         return;
       }
       setLoadingStudents(true);
@@ -116,20 +120,23 @@ export default function CVBookScreeningPage() {
         const book = yearMatch ?? (await fetchCVBookByYearForScreeningAction(selectedYearId));
         if (book) {
           setSelectedCVBook(book);
-          const [groups, options] = await Promise.all([
+          const [{ groups, skipped }, options] = await Promise.all([
             fetchCVBookStudentDataForScreeningAction(book),
             fetchStudyOptionsForCVBookAction(book),
           ]);
           setStudentGroups(groups);
+          setSkipped(skipped);
           setStudyOptions(options);
         } else {
           setSelectedCVBook(null);
           setStudentGroups([]);
+          setSkipped(null);
           setStudyOptions([]);
         }
       } catch (error) {
         console.error("[Screening] Error loading CV book:", error);
         setStudentGroups([]);
+        setSkipped(null);
         setStudyOptions([]);
       } finally {
         setLoadingStudents(false);
@@ -160,8 +167,9 @@ export default function CVBookScreeningPage() {
     const result = await approveCVAction(selectedCVBook.id, student.id, student.study);
     setActionLoading(null);
     if (!result.success && selectedCVBook) {
-      const groups = await fetchCVBookStudentDataForScreeningAction(selectedCVBook);
+      const { groups, skipped } = await fetchCVBookStudentDataForScreeningAction(selectedCVBook);
       setStudentGroups(groups);
+      setSkipped(skipped);
     }
   }
 
@@ -172,8 +180,9 @@ export default function CVBookScreeningPage() {
     const result = await rejectCVAction(selectedCVBook.id, student.id);
     setActionLoading(null);
     if (!result.success && selectedCVBook) {
-      const groups = await fetchCVBookStudentDataForScreeningAction(selectedCVBook);
+      const { groups, skipped } = await fetchCVBookStudentDataForScreeningAction(selectedCVBook);
       setStudentGroups(groups);
+      setSkipped(skipped);
     }
   }
 
@@ -185,8 +194,9 @@ export default function CVBookScreeningPage() {
     if (result.success && selectedCVBook) {
       setEditingStudy(null);
       // Refetch to get correct grouping (student may move to different study category)
-      const groups = await fetchCVBookStudentDataForScreeningAction(selectedCVBook);
+      const { groups, skipped } = await fetchCVBookStudentDataForScreeningAction(selectedCVBook);
       setStudentGroups(groups);
+      setSkipped(skipped);
       const updated = groups.flatMap((g) => g.students).find((s) => String(s.id) === String(student.id));
       if (updated) setSelectedStudent(updated);
     }
@@ -327,6 +337,33 @@ export default function CVBookScreeningPage() {
               </div>
             </CardHeader>
           </Card>
+
+          {/* Responses the book's field mapping finds nothing in would
+              otherwise just be missing. Field names and counts only, never
+              values: those are student data. */}
+          {!loadingStudents && selectedCVBook && skipped && skipped.reasons.length > 0 && (
+            <div
+              role="alert"
+              className="rounded-md border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900 dark:border-amber-700 dark:bg-amber-950/40 dark:text-amber-200"
+            >
+              <div className="flex gap-2">
+                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+                <div className="space-y-1">
+                  {skipped.reasons.map((r) => (
+                    <p key={r.reason}>
+                      {r.count} {r.count === 1 ? "response" : "responses"} could not be shown: {describeSkipReason(r)}.
+                    </p>
+                  ))}
+                  <p>
+                    This usually means the book maps a field the current form no longer has.{" "}
+                    <Link href={`/admin/cv-book?edit=${selectedCVBook.id}`} className="font-medium underline underline-offset-2">
+                      Edit this book&apos;s field mapping
+                    </Link>
+                  </p>
+                </div>
+              </div>
+            </div>
+          )}
 
           {loadingStudents ? (
             <div className="text-center py-8 text-muted-foreground">Loading CVs...</div>

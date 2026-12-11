@@ -1,8 +1,8 @@
 "use client";
 
 import * as React from "react";
-import { useState, useEffect } from "react";
-import { useRouter } from "next/navigation";
+import { useState, useEffect, useRef } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
 import {
   fetchCVBooksAction,
   createCVBookAction,
@@ -10,7 +10,7 @@ import {
   deleteCVBookAction,
   fetchAcademicYearsAction,
   fetchFormsAction,
-  getFormFieldsAcrossAllVersions,
+  getCVBookMappingFieldsAction,
   toggleCVBookActiveAction,
 } from "@/app/actions/cv-book";
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
@@ -38,7 +38,8 @@ import { Label } from "@/components/ui/label";
 import { Eye, EyeOff, Plus } from "lucide-react";
 import { Checkbox } from "@/components/ui/checkbox";
 import { useUser } from "@/providers/UserProvider";
-import type { CVBook, AcademicYear, Form, FormField } from "@/lib/schema";
+import type { CVBook, AcademicYear, Form } from "@/lib/schema";
+import type { CVBookFormFields } from "@/lib/cv-book-mapping";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -52,6 +53,9 @@ import { toast } from "sonner";
 import { formatDateBE } from "@/lib/date-utils";
 import { confirmDialog } from "@/components/confirm-dialog";
 import { ImportCVBookDialog } from "./import-dialog";
+import { FieldSelect, MappingWarnings } from "./mapping-fields";
+
+const NO_FIELDS: CVBookFormFields = { fields: [], activeVersion: null };
 
 type CVBookRow = CVBook & {
   year: AcademicYear;
@@ -91,6 +95,25 @@ function CVBooksTable() {
   const [cvBooks, setCvBooks] = useState<CVBookRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [editingBook, setEditingBook] = useState<CVBookRow | null>(null);
+  // ?edit=<id> opens that book's mapping, e.g. from the screening page's
+  // "could not be shown" notice. Opened once, so reloading the list after a
+  // save does not open it again.
+  const searchParams = useSearchParams();
+  const editParam = searchParams.get("edit");
+  const openedFromLink = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (!editParam || openedFromLink.current === editParam) return;
+    const book = cvBooks.find((b) => String(b.id) === editParam);
+    if (!book) return;
+    openedFromLink.current = editParam;
+    setEditingBook(book);
+  }, [editParam, cvBooks]);
+
+  const closeEditor = () => {
+    setEditingBook(null);
+    if (editParam) router.replace("/admin/cv-book", { scroll: false });
+  };
 
   const loadCVBooks = async () => {
     setLoading(true);
@@ -242,10 +265,10 @@ function CVBooksTable() {
         <EditCVBookDialog
           cvBook={editingBook}
           open={!!editingBook}
-          onOpenChange={(open) => !open && setEditingBook(null)}
+          onOpenChange={(open) => !open && closeEditor()}
           onUpdated={() => {
             loadCVBooks();
-            setEditingBook(null);
+            closeEditor();
           }}
         />
       )}
@@ -279,7 +302,7 @@ function CreateCVBookDialog({ onCreated }: { onCreated?: () => void }) {
   const [loading, setLoading] = useState(false);
   const [academicYears, setAcademicYears] = useState<AcademicYear[]>([]);
   const [forms, setForms] = useState<Form[]>([]);
-  const [formFields, setFormFields] = useState<FormField[]>([]);
+  const [fieldInfo, setFieldInfo] = useState<CVBookFormFields>(NO_FIELDS);
   const [selectedYearId, setSelectedYearId] = useState<string>("");
   const [selectedFormId, setSelectedFormId] = useState<string>("");
   const [studentFirstNameField, setStudentFirstNameField] = useState<string>("");
@@ -314,9 +337,9 @@ function CreateCVBookDialog({ onCreated }: { onCreated?: () => void }) {
     if (selectedFormId) {
       // Add a small delay to prevent rapid successive calls
       const timeoutId = setTimeout(() => {
-        getFormFieldsAcrossAllVersions(selectedFormId)
-          .then((fields) => {
-            setFormFields(fields);
+        getCVBookMappingFieldsAction(selectedFormId)
+          .then((info) => {
+            setFieldInfo(info);
             // Reset field selections when form changes
             setStudentFirstNameField("");
             setStudentLastNameField("");
@@ -333,13 +356,13 @@ function CreateCVBookDialog({ onCreated }: { onCreated?: () => void }) {
           })
           .catch((error) => {
             console.error("[CreateCVBookDialog] Error loading form fields:", error);
-            setFormFields([]);
+            setFieldInfo(NO_FIELDS);
           });
       }, 300); // 300ms debounce
       
       return () => clearTimeout(timeoutId);
     } else {
-      setFormFields([]);
+      setFieldInfo(NO_FIELDS);
     }
   }, [selectedFormId]);
 
@@ -392,7 +415,7 @@ function CreateCVBookDialog({ onCreated }: { onCreated?: () => void }) {
         setStudentCVFieldBackup("");
         setStudentLinkedinField("");
         setStudentLinkedinFieldBackup("");
-        setFormFields([]);
+        setFieldInfo(NO_FIELDS);
         // Trigger table reload
         if (onCreated) {
           onCreated();
@@ -467,144 +490,67 @@ function CreateCVBookDialog({ onCreated }: { onCreated?: () => void }) {
               </SelectContent>
             </Select>
             <p className="text-xs text-muted-foreground">
-              Field mappings will work across all versions of this form.
+              Field mappings work across all versions of this form. The current version&apos;s
+              fields are listed first; fields only older versions have are marked.
             </p>
           </div>
 
-          {formFields.length > 0 && (
+          {fieldInfo.fields.length > 0 && (
             <>
-              <div className="space-y-2">
-                <Label htmlFor="student-first-name-field">Student First Name Field *</Label>
-                <Select value={studentFirstNameField} onValueChange={setStudentFirstNameField} required>
-                  <SelectTrigger id="student-first-name-field" className="w-full">
-                    {studentFirstNameField && formFields.find(f => f.name === studentFirstNameField) ? (
-                      <span className="block truncate">
-                        {formFields.find(f => f.name === studentFirstNameField)?.label || formFields.find(f => f.name === studentFirstNameField)?.name} ({studentFirstNameField})
-                      </span>
-                    ) : (
-                      <SelectValue placeholder="Select field for student first name" />
-                    )}
-                  </SelectTrigger>
-                  <SelectContent>
-                    {formFields.map((field) => (
-                      <SelectItem key={field.name} value={field.name}>
-                        {field.label || field.name} ({field.name})
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
+              <FieldSelect
+                id="student-first-name-field"
+                label="Student First Name Field *"
+                value={studentFirstNameField}
+                onChange={setStudentFirstNameField}
+                info={fieldInfo}
+                placeholder="Select field for student first name"
+              />
 
-              <div className="space-y-2">
-                <Label htmlFor="student-last-name-field">Student Last Name Field *</Label>
-                <Select value={studentLastNameField} onValueChange={setStudentLastNameField} required>
-                  <SelectTrigger id="student-last-name-field" className="w-full">
-                    {studentLastNameField && formFields.find(f => f.name === studentLastNameField) ? (
-                      <span className="block truncate">
-                        {formFields.find(f => f.name === studentLastNameField)?.label || formFields.find(f => f.name === studentLastNameField)?.name} ({studentLastNameField})
-                      </span>
-                    ) : (
-                      <SelectValue placeholder="Select field for student last name" />
-                    )}
-                  </SelectTrigger>
-                  <SelectContent>
-                    {formFields.map((field) => (
-                      <SelectItem key={field.name} value={field.name}>
-                        {field.label || field.name} ({field.name})
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
+              <FieldSelect
+                id="student-last-name-field"
+                label="Student Last Name Field *"
+                value={studentLastNameField}
+                onChange={setStudentLastNameField}
+                info={fieldInfo}
+                placeholder="Select field for student last name"
+              />
 
-              <div className="space-y-2">
-                <Label htmlFor="student-email-field">Student Email Field *</Label>
-                <Select value={studentEmailField} onValueChange={setStudentEmailField} required>
-                  <SelectTrigger id="student-email-field" className="w-full">
-                    {studentEmailField && formFields.find(f => f.name === studentEmailField) ? (
-                      <span className="block truncate">
-                        {formFields.find(f => f.name === studentEmailField)?.label || formFields.find(f => f.name === studentEmailField)?.name} ({studentEmailField})
-                      </span>
-                    ) : (
-                      <SelectValue placeholder="Select field for student email" />
-                    )}
-                  </SelectTrigger>
-                  <SelectContent>
-                    {formFields.map((field) => (
-                      <SelectItem key={field.name} value={field.name}>
-                        {field.label || field.name} ({field.name})
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
+              <FieldSelect
+                id="student-email-field"
+                label="Student Email Field *"
+                value={studentEmailField}
+                onChange={setStudentEmailField}
+                info={fieldInfo}
+                placeholder="Select field for student email"
+              />
 
-              <div className="space-y-2">
-                <Label htmlFor="student-study-field">Student Study Field *</Label>
-                <Select value={studentStudyField} onValueChange={setStudentStudyField} required>
-                  <SelectTrigger id="student-study-field" className="w-full">
-                    {studentStudyField && formFields.find(f => f.name === studentStudyField) ? (
-                      <span className="block truncate">
-                        {formFields.find(f => f.name === studentStudyField)?.label || formFields.find(f => f.name === studentStudyField)?.name} ({studentStudyField})
-                      </span>
-                    ) : (
-                      <SelectValue placeholder="Select field for student study/program" />
-                    )}
-                  </SelectTrigger>
-                  <SelectContent>
-                    {formFields.map((field) => (
-                      <SelectItem key={field.name} value={field.name}>
-                        {field.label || field.name} ({field.name})
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
+              <FieldSelect
+                id="student-study-field"
+                label="Student Study Field *"
+                value={studentStudyField}
+                onChange={setStudentStudyField}
+                info={fieldInfo}
+                placeholder="Select field for student study/program"
+              />
 
-              <div className="space-y-2">
-                <Label htmlFor="student-cv-field">Student CV Field *</Label>
-                <Select value={studentCVField} onValueChange={setStudentCVField} required>
-                  <SelectTrigger id="student-cv-field" className="w-full">
-                    {studentCVField && formFields.find(f => f.name === studentCVField) ? (
-                      <span className="block truncate">
-                        {formFields.find(f => f.name === studentCVField)?.label || formFields.find(f => f.name === studentCVField)?.name} ({studentCVField})
-                      </span>
-                    ) : (
-                      <SelectValue placeholder="Select field for student CV/file" />
-                    )}
-                  </SelectTrigger>
-                  <SelectContent>
-                    {formFields.map((field) => (
-                      <SelectItem key={field.name} value={field.name}>
-                        {field.label || field.name} ({field.name})
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
+              <FieldSelect
+                id="student-cv-field"
+                label="Student CV Field *"
+                value={studentCVField}
+                onChange={setStudentCVField}
+                info={fieldInfo}
+                placeholder="Select field for student CV/file"
+              />
 
-              <div className="space-y-2">
-                <Label htmlFor="student-linkedin-field">Student LinkedIn Field (Optional)</Label>
-                <Select value={studentLinkedinField || "__none__"} onValueChange={(val) => setStudentLinkedinField(val === "__none__" ? "" : val)}>
-                  <SelectTrigger id="student-linkedin-field" className="w-full">
-                    {studentLinkedinField && formFields.find(f => f.name === studentLinkedinField) ? (
-                      <span className="block truncate">
-                        {formFields.find(f => f.name === studentLinkedinField)?.label || formFields.find(f => f.name === studentLinkedinField)?.name} ({studentLinkedinField})
-                      </span>
-                    ) : (
-                      <SelectValue placeholder="Select field for LinkedIn profile URL" />
-                    )}
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="__none__">None</SelectItem>
-                    {formFields.map((field) => (
-                      <SelectItem key={field.name} value={field.name}>
-                        {field.label || field.name} ({field.name})
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
+              <FieldSelect
+                id="student-linkedin-field"
+                label="Student LinkedIn Field (Optional)"
+                value={studentLinkedinField}
+                onChange={setStudentLinkedinField}
+                info={fieldInfo}
+                placeholder="Select field for LinkedIn profile URL"
+                optional
+              />
 
               <div className="flex items-center space-x-2 pt-4 border-t">
                 <Checkbox
@@ -619,148 +565,84 @@ function CreateCVBookDialog({ onCreated }: { onCreated?: () => void }) {
 
               {backupFieldsEnabled && (
                 <>
-                  <div className="space-y-2">
-                    <Label htmlFor="student-first-name-field-backup">Student First Name Field Backup (Optional)</Label>
-                    <Select value={studentFirstNameFieldBackup || undefined} onValueChange={(val) => setStudentFirstNameFieldBackup(val || "")}>
-                      <SelectTrigger id="student-first-name-field-backup" className="w-full">
-                        {studentFirstNameFieldBackup && formFields.find(f => f.name === studentFirstNameFieldBackup) ? (
-                          <span className="block truncate">
-                            {formFields.find(f => f.name === studentFirstNameFieldBackup)?.label || formFields.find(f => f.name === studentFirstNameFieldBackup)?.name} ({studentFirstNameFieldBackup})
-                          </span>
-                        ) : (
-                          <SelectValue placeholder="Select backup field for student first name" />
-                        )}
-                      </SelectTrigger>
-                      <SelectContent>
-                        {formFields.map((field) => (
-                          <SelectItem key={field.name} value={field.name}>
-                            {field.label || field.name} ({field.name})
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                  </div>
+                  <FieldSelect
+                    id="student-first-name-field-backup"
+                    label="Student First Name Field Backup (Optional)"
+                    value={studentFirstNameFieldBackup}
+                    onChange={setStudentFirstNameFieldBackup}
+                    info={fieldInfo}
+                    placeholder="Select backup field for student first name"
+                    optional
+                  />
 
-                  <div className="space-y-2">
-                    <Label htmlFor="student-last-name-field-backup">Student Last Name Field Backup (Optional)</Label>
-                    <Select value={studentLastNameFieldBackup || undefined} onValueChange={(val) => setStudentLastNameFieldBackup(val || "")}>
-                      <SelectTrigger id="student-last-name-field-backup" className="w-full">
-                        {studentLastNameFieldBackup && formFields.find(f => f.name === studentLastNameFieldBackup) ? (
-                          <span className="block truncate">
-                            {formFields.find(f => f.name === studentLastNameFieldBackup)?.label || formFields.find(f => f.name === studentLastNameFieldBackup)?.name} ({studentLastNameFieldBackup})
-                          </span>
-                        ) : (
-                          <SelectValue placeholder="Select backup field for student last name" />
-                        )}
-                      </SelectTrigger>
-                      <SelectContent>
-                        {formFields.map((field) => (
-                          <SelectItem key={field.name} value={field.name}>
-                            {field.label || field.name} ({field.name})
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                  </div>
+                  <FieldSelect
+                    id="student-last-name-field-backup"
+                    label="Student Last Name Field Backup (Optional)"
+                    value={studentLastNameFieldBackup}
+                    onChange={setStudentLastNameFieldBackup}
+                    info={fieldInfo}
+                    placeholder="Select backup field for student last name"
+                    optional
+                  />
 
-                  <div className="space-y-2">
-                    <Label htmlFor="student-email-field-backup">Student Email Field Backup (Optional)</Label>
-                    <Select value={studentEmailFieldBackup || undefined} onValueChange={(val) => setStudentEmailFieldBackup(val || "")}>
-                      <SelectTrigger id="student-email-field-backup" className="w-full">
-                        {studentEmailFieldBackup && formFields.find(f => f.name === studentEmailFieldBackup) ? (
-                          <span className="block truncate">
-                            {formFields.find(f => f.name === studentEmailFieldBackup)?.label || formFields.find(f => f.name === studentEmailFieldBackup)?.name} ({studentEmailFieldBackup})
-                          </span>
-                        ) : (
-                          <SelectValue placeholder="Select backup field for student email" />
-                        )}
-                      </SelectTrigger>
-                      <SelectContent>
-                        {formFields.map((field) => (
-                          <SelectItem key={field.name} value={field.name}>
-                            {field.label || field.name} ({field.name})
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                  </div>
+                  <FieldSelect
+                    id="student-email-field-backup"
+                    label="Student Email Field Backup (Optional)"
+                    value={studentEmailFieldBackup}
+                    onChange={setStudentEmailFieldBackup}
+                    info={fieldInfo}
+                    placeholder="Select backup field for student email"
+                    optional
+                  />
 
-                  <div className="space-y-2">
-                    <Label htmlFor="student-study-field-backup">Student Study Field Backup (Optional)</Label>
-                    <Select value={studentStudyFieldBackup || undefined} onValueChange={(val) => setStudentStudyFieldBackup(val || "")}>
-                      <SelectTrigger id="student-study-field-backup" className="w-full">
-                        {studentStudyFieldBackup && formFields.find(f => f.name === studentStudyFieldBackup) ? (
-                          <span className="block truncate">
-                            {formFields.find(f => f.name === studentStudyFieldBackup)?.label || formFields.find(f => f.name === studentStudyFieldBackup)?.name} ({studentStudyFieldBackup})
-                          </span>
-                        ) : (
-                          <SelectValue placeholder="Select backup field for student study/program" />
-                        )}
-                      </SelectTrigger>
-                      <SelectContent>
-                        {formFields.map((field) => (
-                          <SelectItem key={field.name} value={field.name}>
-                            {field.label || field.name} ({field.name})
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                  </div>
+                  <FieldSelect
+                    id="student-study-field-backup"
+                    label="Student Study Field Backup (Optional)"
+                    value={studentStudyFieldBackup}
+                    onChange={setStudentStudyFieldBackup}
+                    info={fieldInfo}
+                    placeholder="Select backup field for student study/program"
+                    optional
+                  />
 
-                  <div className="space-y-2">
-                    <Label htmlFor="student-cv-field-backup">Student CV Field Backup (Optional)</Label>
-                    <Select value={studentCVFieldBackup || undefined} onValueChange={(val) => setStudentCVFieldBackup(val || "")}>
-                      <SelectTrigger id="student-cv-field-backup" className="w-full">
-                        {studentCVFieldBackup && formFields.find(f => f.name === studentCVFieldBackup) ? (
-                          <span className="block truncate">
-                            {formFields.find(f => f.name === studentCVFieldBackup)?.label || formFields.find(f => f.name === studentCVFieldBackup)?.name} ({studentCVFieldBackup})
-                          </span>
-                        ) : (
-                          <SelectValue placeholder="Select backup field for student CV/file" />
-                        )}
-                      </SelectTrigger>
-                      <SelectContent>
-                        {formFields.map((field) => (
-                          <SelectItem key={field.name} value={field.name}>
-                            {field.label || field.name} ({field.name})
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                  </div>
+                  <FieldSelect
+                    id="student-cv-field-backup"
+                    label="Student CV Field Backup (Optional)"
+                    value={studentCVFieldBackup}
+                    onChange={setStudentCVFieldBackup}
+                    info={fieldInfo}
+                    placeholder="Select backup field for student CV/file"
+                    optional
+                  />
 
-                  <div className="space-y-2">
-                    <Label htmlFor="student-linkedin-field-backup">Student LinkedIn Field Backup (Optional)</Label>
-                    <Select value={studentLinkedinFieldBackup || "__none__"} onValueChange={(val) => setStudentLinkedinFieldBackup(val === "__none__" ? "" : val)}>
-                      <SelectTrigger id="student-linkedin-field-backup" className="w-full">
-                        {studentLinkedinFieldBackup && formFields.find(f => f.name === studentLinkedinFieldBackup) ? (
-                          <span className="block truncate">
-                            {formFields.find(f => f.name === studentLinkedinFieldBackup)?.label || formFields.find(f => f.name === studentLinkedinFieldBackup)?.name} ({studentLinkedinFieldBackup})
-                          </span>
-                        ) : (
-                          <SelectValue placeholder="Select backup field for LinkedIn profile URL" />
-                        )}
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="__none__">None</SelectItem>
-                        {formFields.map((field) => (
-                          <SelectItem key={field.name} value={field.name}>
-                            {field.label || field.name} ({field.name})
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                  </div>
+                  <FieldSelect
+                    id="student-linkedin-field-backup"
+                    label="Student LinkedIn Field Backup (Optional)"
+                    value={studentLinkedinFieldBackup}
+                    onChange={setStudentLinkedinFieldBackup}
+                    info={fieldInfo}
+                    placeholder="Select backup field for LinkedIn profile URL"
+                    optional
+                  />
                 </>
               )}
             </>
           )}
 
-          {selectedFormId && formFields.length === 0 && (
+          {selectedFormId && fieldInfo.fields.length === 0 && (
             <div className="text-sm text-muted-foreground">
               Loading form fields...
             </div>
           )}
+
+          <MappingWarnings
+            info={fieldInfo}
+            mapping={{
+              cv: { primary: studentCVField, backup: backupFieldsEnabled ? studentCVFieldBackup : "" },
+              study: { primary: studentStudyField, backup: backupFieldsEnabled ? studentStudyFieldBackup : "" },
+              email: { primary: studentEmailField, backup: backupFieldsEnabled ? studentEmailFieldBackup : "" },
+            }}
+          />
 
           <DialogFooter>
             <Button type="button" variant="outline" onClick={() => setOpen(false)}>
@@ -788,7 +670,7 @@ function EditCVBookDialog({
   onUpdated: () => void;
 }) {
   const [loading, setLoading] = useState(false);
-  const [formFields, setFormFields] = useState<FormField[]>([]);
+  const [fieldInfo, setFieldInfo] = useState<CVBookFormFields>(NO_FIELDS);
   const [studentFirstNameField, setStudentFirstNameField] = useState<string>("");
   const [studentLastNameField, setStudentLastNameField] = useState<string>("");
   const [studentEmailField, setStudentEmailField] = useState<string>("");
@@ -807,9 +689,9 @@ function EditCVBookDialog({
 
   useEffect(() => {
     if (open && formId) {
-      getFormFieldsAcrossAllVersions(formId)
-        .then((fields) => {
-          setFormFields(fields);
+      getCVBookMappingFieldsAction(formId)
+        .then((info) => {
+          setFieldInfo(info);
           setStudentFirstNameField(cvBook.student_first_name_field || "");
           setStudentLastNameField(cvBook.student_last_name_field || "");
           setStudentEmailField(cvBook.student_email_field || "");
@@ -833,7 +715,7 @@ function EditCVBookDialog({
         })
         .catch((error) => {
           console.error("[EditCVBookDialog] Error loading form fields:", error);
-          setFormFields([]);
+          setFieldInfo(NO_FIELDS);
         });
     }
   }, [open, formId, cvBook]);
@@ -892,140 +774,62 @@ function EditCVBookDialog({
           </DialogDescription>
         </DialogHeader>
         <form onSubmit={handleSubmit} className="space-y-4">
-          {formFields.length > 0 && (
+          {fieldInfo.fields.length > 0 && (
             <>
-              <div className="space-y-2">
-                <Label htmlFor="edit-student-first-name-field">Student First Name Field *</Label>
-                <Select value={studentFirstNameField} onValueChange={setStudentFirstNameField} required>
-                  <SelectTrigger id="edit-student-first-name-field" className="w-full">
-                    {studentFirstNameField && formFields.find(f => f.name === studentFirstNameField) ? (
-                      <span className="block truncate">
-                        {formFields.find(f => f.name === studentFirstNameField)?.label || formFields.find(f => f.name === studentFirstNameField)?.name} ({studentFirstNameField})
-                      </span>
-                    ) : (
-                      <SelectValue placeholder="Select field for student first name" />
-                    )}
-                  </SelectTrigger>
-                  <SelectContent>
-                    {formFields.map((field) => (
-                      <SelectItem key={field.name} value={field.name}>
-                        {field.label || field.name} ({field.name})
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
+              <FieldSelect
+                id="edit-student-first-name-field"
+                label="Student First Name Field *"
+                value={studentFirstNameField}
+                onChange={setStudentFirstNameField}
+                info={fieldInfo}
+                placeholder="Select field for student first name"
+              />
 
-              <div className="space-y-2">
-                <Label htmlFor="edit-student-last-name-field">Student Last Name Field *</Label>
-                <Select value={studentLastNameField} onValueChange={setStudentLastNameField} required>
-                  <SelectTrigger id="edit-student-last-name-field" className="w-full">
-                    {studentLastNameField && formFields.find(f => f.name === studentLastNameField) ? (
-                      <span className="block truncate">
-                        {formFields.find(f => f.name === studentLastNameField)?.label || formFields.find(f => f.name === studentLastNameField)?.name} ({studentLastNameField})
-                      </span>
-                    ) : (
-                      <SelectValue placeholder="Select field for student last name" />
-                    )}
-                  </SelectTrigger>
-                  <SelectContent>
-                    {formFields.map((field) => (
-                      <SelectItem key={field.name} value={field.name}>
-                        {field.label || field.name} ({field.name})
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
+              <FieldSelect
+                id="edit-student-last-name-field"
+                label="Student Last Name Field *"
+                value={studentLastNameField}
+                onChange={setStudentLastNameField}
+                info={fieldInfo}
+                placeholder="Select field for student last name"
+              />
 
-              <div className="space-y-2">
-                <Label htmlFor="edit-student-email-field">Student Email Field *</Label>
-                <Select value={studentEmailField} onValueChange={setStudentEmailField} required>
-                  <SelectTrigger id="edit-student-email-field" className="w-full">
-                    {studentEmailField && formFields.find(f => f.name === studentEmailField) ? (
-                      <span className="block truncate">
-                        {formFields.find(f => f.name === studentEmailField)?.label || formFields.find(f => f.name === studentEmailField)?.name} ({studentEmailField})
-                      </span>
-                    ) : (
-                      <SelectValue placeholder="Select field for student email" />
-                    )}
-                  </SelectTrigger>
-                  <SelectContent>
-                    {formFields.map((field) => (
-                      <SelectItem key={field.name} value={field.name}>
-                        {field.label || field.name} ({field.name})
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
+              <FieldSelect
+                id="edit-student-email-field"
+                label="Student Email Field *"
+                value={studentEmailField}
+                onChange={setStudentEmailField}
+                info={fieldInfo}
+                placeholder="Select field for student email"
+              />
 
-              <div className="space-y-2">
-                <Label htmlFor="edit-student-study-field">Student Study Field *</Label>
-                <Select value={studentStudyField} onValueChange={setStudentStudyField} required>
-                  <SelectTrigger id="edit-student-study-field" className="w-full">
-                    {studentStudyField && formFields.find(f => f.name === studentStudyField) ? (
-                      <span className="block truncate">
-                        {formFields.find(f => f.name === studentStudyField)?.label || formFields.find(f => f.name === studentStudyField)?.name} ({studentStudyField})
-                      </span>
-                    ) : (
-                      <SelectValue placeholder="Select field for student study/program" />
-                    )}
-                  </SelectTrigger>
-                  <SelectContent>
-                    {formFields.map((field) => (
-                      <SelectItem key={field.name} value={field.name}>
-                        {field.label || field.name} ({field.name})
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
+              <FieldSelect
+                id="edit-student-study-field"
+                label="Student Study Field *"
+                value={studentStudyField}
+                onChange={setStudentStudyField}
+                info={fieldInfo}
+                placeholder="Select field for student study/program"
+              />
 
-              <div className="space-y-2">
-                <Label htmlFor="edit-student-cv-field">Student CV Field *</Label>
-                <Select value={studentCVField} onValueChange={setStudentCVField} required>
-                  <SelectTrigger id="edit-student-cv-field" className="w-full">
-                    {studentCVField && formFields.find(f => f.name === studentCVField) ? (
-                      <span className="block truncate">
-                        {formFields.find(f => f.name === studentCVField)?.label || formFields.find(f => f.name === studentCVField)?.name} ({studentCVField})
-                      </span>
-                    ) : (
-                      <SelectValue placeholder="Select field for student CV/file" />
-                    )}
-                  </SelectTrigger>
-                  <SelectContent>
-                    {formFields.map((field) => (
-                      <SelectItem key={field.name} value={field.name}>
-                        {field.label || field.name} ({field.name})
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
+              <FieldSelect
+                id="edit-student-cv-field"
+                label="Student CV Field *"
+                value={studentCVField}
+                onChange={setStudentCVField}
+                info={fieldInfo}
+                placeholder="Select field for student CV/file"
+              />
 
-              <div className="space-y-2">
-                <Label htmlFor="edit-student-linkedin-field">Student LinkedIn Field (Optional)</Label>
-                <Select value={studentLinkedinField || "__none__"} onValueChange={(val) => setStudentLinkedinField(val === "__none__" ? "" : val)}>
-                  <SelectTrigger id="edit-student-linkedin-field" className="w-full">
-                    {studentLinkedinField && formFields.find(f => f.name === studentLinkedinField) ? (
-                      <span className="block truncate">
-                        {formFields.find(f => f.name === studentLinkedinField)?.label || formFields.find(f => f.name === studentLinkedinField)?.name} ({studentLinkedinField})
-                      </span>
-                    ) : (
-                      <SelectValue placeholder="Select field for LinkedIn profile URL" />
-                    )}
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="__none__">None</SelectItem>
-                    {formFields.map((field) => (
-                      <SelectItem key={field.name} value={field.name}>
-                        {field.label || field.name} ({field.name})
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
+              <FieldSelect
+                id="edit-student-linkedin-field"
+                label="Student LinkedIn Field (Optional)"
+                value={studentLinkedinField}
+                onChange={setStudentLinkedinField}
+                info={fieldInfo}
+                placeholder="Select field for LinkedIn profile URL"
+                optional
+              />
 
               <div className="flex items-center space-x-2 pt-4 border-t">
                 <Checkbox
@@ -1040,148 +844,84 @@ function EditCVBookDialog({
 
               {backupFieldsEnabled && (
                 <>
-                  <div className="space-y-2">
-                    <Label htmlFor="edit-student-first-name-field-backup">Student First Name Field Backup (Optional)</Label>
-                    <Select value={studentFirstNameFieldBackup || undefined} onValueChange={(val) => setStudentFirstNameFieldBackup(val || "")}>
-                      <SelectTrigger id="edit-student-first-name-field-backup" className="w-full">
-                        {studentFirstNameFieldBackup && formFields.find(f => f.name === studentFirstNameFieldBackup) ? (
-                          <span className="block truncate">
-                            {formFields.find(f => f.name === studentFirstNameFieldBackup)?.label || formFields.find(f => f.name === studentFirstNameFieldBackup)?.name} ({studentFirstNameFieldBackup})
-                          </span>
-                        ) : (
-                          <SelectValue placeholder="Select backup field for student first name" />
-                        )}
-                      </SelectTrigger>
-                      <SelectContent>
-                        {formFields.map((field) => (
-                          <SelectItem key={field.name} value={field.name}>
-                            {field.label || field.name} ({field.name})
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                  </div>
+                  <FieldSelect
+                    id="edit-student-first-name-field-backup"
+                    label="Student First Name Field Backup (Optional)"
+                    value={studentFirstNameFieldBackup}
+                    onChange={setStudentFirstNameFieldBackup}
+                    info={fieldInfo}
+                    placeholder="Select backup field for student first name"
+                    optional
+                  />
 
-                  <div className="space-y-2">
-                    <Label htmlFor="edit-student-last-name-field-backup">Student Last Name Field Backup (Optional)</Label>
-                    <Select value={studentLastNameFieldBackup || undefined} onValueChange={(val) => setStudentLastNameFieldBackup(val || "")}>
-                      <SelectTrigger id="edit-student-last-name-field-backup" className="w-full">
-                        {studentLastNameFieldBackup && formFields.find(f => f.name === studentLastNameFieldBackup) ? (
-                          <span className="block truncate">
-                            {formFields.find(f => f.name === studentLastNameFieldBackup)?.label || formFields.find(f => f.name === studentLastNameFieldBackup)?.name} ({studentLastNameFieldBackup})
-                          </span>
-                        ) : (
-                          <SelectValue placeholder="Select backup field for student last name" />
-                        )}
-                      </SelectTrigger>
-                      <SelectContent>
-                        {formFields.map((field) => (
-                          <SelectItem key={field.name} value={field.name}>
-                            {field.label || field.name} ({field.name})
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                  </div>
+                  <FieldSelect
+                    id="edit-student-last-name-field-backup"
+                    label="Student Last Name Field Backup (Optional)"
+                    value={studentLastNameFieldBackup}
+                    onChange={setStudentLastNameFieldBackup}
+                    info={fieldInfo}
+                    placeholder="Select backup field for student last name"
+                    optional
+                  />
 
-                  <div className="space-y-2">
-                    <Label htmlFor="edit-student-email-field-backup">Student Email Field Backup (Optional)</Label>
-                    <Select value={studentEmailFieldBackup || undefined} onValueChange={(val) => setStudentEmailFieldBackup(val || "")}>
-                      <SelectTrigger id="edit-student-email-field-backup" className="w-full">
-                        {studentEmailFieldBackup && formFields.find(f => f.name === studentEmailFieldBackup) ? (
-                          <span className="block truncate">
-                            {formFields.find(f => f.name === studentEmailFieldBackup)?.label || formFields.find(f => f.name === studentEmailFieldBackup)?.name} ({studentEmailFieldBackup})
-                          </span>
-                        ) : (
-                          <SelectValue placeholder="Select backup field for student email" />
-                        )}
-                      </SelectTrigger>
-                      <SelectContent>
-                        {formFields.map((field) => (
-                          <SelectItem key={field.name} value={field.name}>
-                            {field.label || field.name} ({field.name})
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                  </div>
+                  <FieldSelect
+                    id="edit-student-email-field-backup"
+                    label="Student Email Field Backup (Optional)"
+                    value={studentEmailFieldBackup}
+                    onChange={setStudentEmailFieldBackup}
+                    info={fieldInfo}
+                    placeholder="Select backup field for student email"
+                    optional
+                  />
 
-                  <div className="space-y-2">
-                    <Label htmlFor="edit-student-study-field-backup">Student Study Field Backup (Optional)</Label>
-                    <Select value={studentStudyFieldBackup || undefined} onValueChange={(val) => setStudentStudyFieldBackup(val || "")}>
-                      <SelectTrigger id="edit-student-study-field-backup" className="w-full">
-                        {studentStudyFieldBackup && formFields.find(f => f.name === studentStudyFieldBackup) ? (
-                          <span className="block truncate">
-                            {formFields.find(f => f.name === studentStudyFieldBackup)?.label || formFields.find(f => f.name === studentStudyFieldBackup)?.name} ({studentStudyFieldBackup})
-                          </span>
-                        ) : (
-                          <SelectValue placeholder="Select backup field for student study/program" />
-                        )}
-                      </SelectTrigger>
-                      <SelectContent>
-                        {formFields.map((field) => (
-                          <SelectItem key={field.name} value={field.name}>
-                            {field.label || field.name} ({field.name})
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                  </div>
+                  <FieldSelect
+                    id="edit-student-study-field-backup"
+                    label="Student Study Field Backup (Optional)"
+                    value={studentStudyFieldBackup}
+                    onChange={setStudentStudyFieldBackup}
+                    info={fieldInfo}
+                    placeholder="Select backup field for student study/program"
+                    optional
+                  />
 
-                  <div className="space-y-2">
-                    <Label htmlFor="edit-student-cv-field-backup">Student CV Field Backup (Optional)</Label>
-                    <Select value={studentCVFieldBackup || undefined} onValueChange={(val) => setStudentCVFieldBackup(val || "")}>
-                      <SelectTrigger id="edit-student-cv-field-backup" className="w-full">
-                        {studentCVFieldBackup && formFields.find(f => f.name === studentCVFieldBackup) ? (
-                          <span className="block truncate">
-                            {formFields.find(f => f.name === studentCVFieldBackup)?.label || formFields.find(f => f.name === studentCVFieldBackup)?.name} ({studentCVFieldBackup})
-                          </span>
-                        ) : (
-                          <SelectValue placeholder="Select backup field for student CV/file" />
-                        )}
-                      </SelectTrigger>
-                      <SelectContent>
-                        {formFields.map((field) => (
-                          <SelectItem key={field.name} value={field.name}>
-                            {field.label || field.name} ({field.name})
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                  </div>
+                  <FieldSelect
+                    id="edit-student-cv-field-backup"
+                    label="Student CV Field Backup (Optional)"
+                    value={studentCVFieldBackup}
+                    onChange={setStudentCVFieldBackup}
+                    info={fieldInfo}
+                    placeholder="Select backup field for student CV/file"
+                    optional
+                  />
 
-                  <div className="space-y-2">
-                    <Label htmlFor="edit-student-linkedin-field-backup">Student LinkedIn Field Backup (Optional)</Label>
-                    <Select value={studentLinkedinFieldBackup || "__none__"} onValueChange={(val) => setStudentLinkedinFieldBackup(val === "__none__" ? "" : val)}>
-                      <SelectTrigger id="edit-student-linkedin-field-backup" className="w-full">
-                        {studentLinkedinFieldBackup && formFields.find(f => f.name === studentLinkedinFieldBackup) ? (
-                          <span className="block truncate">
-                            {formFields.find(f => f.name === studentLinkedinFieldBackup)?.label || formFields.find(f => f.name === studentLinkedinFieldBackup)?.name} ({studentLinkedinFieldBackup})
-                          </span>
-                        ) : (
-                          <SelectValue placeholder="Select backup field for LinkedIn profile URL" />
-                        )}
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="__none__">None</SelectItem>
-                        {formFields.map((field) => (
-                          <SelectItem key={field.name} value={field.name}>
-                            {field.label || field.name} ({field.name})
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                  </div>
+                  <FieldSelect
+                    id="edit-student-linkedin-field-backup"
+                    label="Student LinkedIn Field Backup (Optional)"
+                    value={studentLinkedinFieldBackup}
+                    onChange={setStudentLinkedinFieldBackup}
+                    info={fieldInfo}
+                    placeholder="Select backup field for LinkedIn profile URL"
+                    optional
+                  />
                 </>
               )}
             </>
           )}
 
-          {formId && formFields.length === 0 && (
+          {formId && fieldInfo.fields.length === 0 && (
             <div className="text-sm text-muted-foreground">
               Loading form fields...
             </div>
           )}
+
+          <MappingWarnings
+            info={fieldInfo}
+            mapping={{
+              cv: { primary: studentCVField, backup: backupFieldsEnabled ? studentCVFieldBackup : "" },
+              study: { primary: studentStudyField, backup: backupFieldsEnabled ? studentStudyFieldBackup : "" },
+              email: { primary: studentEmailField, backup: backupFieldsEnabled ? studentEmailFieldBackup : "" },
+            }}
+          />
 
           <DialogFooter>
             <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>

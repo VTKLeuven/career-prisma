@@ -12,6 +12,7 @@ import {
   getCVBookByYear,
   getCVBookByYearForScreening,
   getCVBookStudentData,
+  getCVBookStudentDataWithSkips,
   listCVBooksForCompany,
   companyHasAnyCVBookAccess,
   canCompanyOpenCVBook,
@@ -31,6 +32,7 @@ import { getUserFromCookies, requireAdminUser } from "@/lib/auth-server";
 import { listFormVersions } from "@/lib/repos/forms";
 import type { CVBook, AcademicYear, Form, FormField } from "@/lib/schema";
 import { answerFields } from "@/lib/form-fields";
+import { describeMappingFields, type CVBookFormFields, type CVBookSkippedResponses } from "@/lib/cv-book-mapping";
 
 /** Admins and company users: CV book configuration is not public. */
 async function requireSignedInUser() {
@@ -220,13 +222,21 @@ export async function fetchCVBookStudentDataAction(cvBook: CVBook): Promise<impo
   }
 }
 
-export async function fetchCVBookStudentDataForScreeningAction(cvBook: CVBook): Promise<import("@/lib/repos/cv-book").StudentCVGroup[]> {
+/**
+ * Screening data, plus the responses the book could not show and why (counts
+ * and field names only), so a broken field mapping is visible instead of an
+ * empty list.
+ */
+export async function fetchCVBookStudentDataForScreeningAction(cvBook: CVBook): Promise<{
+  groups: import("@/lib/repos/cv-book").StudentCVGroup[];
+  skipped: CVBookSkippedResponses;
+}> {
   try {
     await requireAdminUser();
-    return await getCVBookStudentData(cvBook, { forScreening: true });
+    return await getCVBookStudentDataWithSkips(cvBook, { forScreening: true });
   } catch (error) {
     console.error("[fetchCVBookStudentDataForScreeningAction] Error:", error);
-    return [];
+    return { groups: [], skipped: { total: 0, reasons: [] } };
   }
 }
 
@@ -328,6 +338,25 @@ export async function fetchFormsAction(): Promise<Form[]> {
   } catch (error) {
     console.error("[fetchFormsAction] Error:", error);
     return [];
+  }
+}
+
+/**
+ * The fields for the CV book mapping editor: the current version's first, then
+ * fields only older versions have, each with the versions that contain it. A
+ * copied form keeps every version of its source, and old fields carry nearly
+ * the same labels as the current ones -- picking one made a book skip every
+ * new CV. getFormFieldsAcrossAllVersions() stays as it is: study options need
+ * the fields of every version, unranked.
+ */
+export async function getCVBookMappingFieldsAction(formId: string): Promise<CVBookFormFields> {
+  await requireAdminUser();
+  if (!formId) return { fields: [], activeVersion: null };
+  try {
+    return describeMappingFields(await listFormVersions(formId));
+  } catch (error) {
+    console.error("[getCVBookMappingFieldsAction] Error fetching form fields for formId:", formId, error);
+    return { fields: [], activeVersion: null };
   }
 }
 

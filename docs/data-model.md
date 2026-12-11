@@ -143,6 +143,17 @@ VTK salesperson, not to the company.
     signed-in student's resubmit starts a new response once a new academic
     year has begun (`cvBookResponseWindowStart()`), instead of overwriting last
     year's CV.
+  - **Mapped by field name, across every version.** A response with nothing
+    in the mapped CV, study or name field (or its backup) is skipped, and a
+    CV the mapping misses is never marked private either. A copied form keeps
+    all its source's versions, whose fields carry nearly the same labels, so
+    the mapping editor on `/admin/cv-book` lists the current version's fields
+    first, marks fields only older versions have (kept: older books and
+    backups map to them on purpose) and warns -- never blocks -- when the CV,
+    study or email field misses the current version
+    (`src/lib/cv-book-mapping.ts`). Screening says how many responses it
+    could not show and which field was empty (counts and names only, never
+    values), with a link to the book's mapping (`?edit=<id>`).
   - **Access per year bought, for good.** A company opens a book its
     `cv_book` grants cover -- the year of the sale, or specific books -- for
     good (`listCVBookAccessForCompany()`, see "What a purchase grants"), and

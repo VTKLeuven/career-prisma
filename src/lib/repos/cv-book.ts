@@ -9,6 +9,7 @@ import { listScreeningForCVBook, type CVBookScreeningRecord, type ScreeningStatu
 import { getCurrentAcademicYear } from "./academic-year";
 import { listCVBookOptOuts } from "./students";
 import { GRANT_TYPES, type CVBookGrantConfig } from "@/lib/grants";
+import type { CVBookSkippedResponses, SkipReason } from "@/lib/cv-book-mapping";
 
 /** Ids cross this API as strings; the columns are integers. */
 const num = (v: string | number) => Number(v);
@@ -180,6 +181,19 @@ export async function getCVBookStudentData(
   cvBook: CVBook,
   opts?: { forScreening?: boolean }
 ): Promise<StudentCVGroup[]> {
+  return (await getCVBookStudentDataWithSkips(cvBook, opts)).groups;
+}
+
+/**
+ * getCVBookStudentData(), plus the responses it had to leave out and why --
+ * counts and the mapped field names, never values. A mapping that points at a
+ * field the current form no longer has skips every new CV, and screening
+ * shows this instead of an unexplained empty list.
+ */
+export async function getCVBookStudentDataWithSkips(
+  cvBook: CVBook,
+  opts?: { forScreening?: boolean }
+): Promise<{ groups: StudentCVGroup[]; skipped: CVBookSkippedResponses }> {
   try {
     const formId = typeof cvBook.form === "string" ? cvBook.form : String((cvBook.form as { id: unknown }).id);
 
@@ -188,7 +202,7 @@ export async function getCVBookStudentData(
 
     if (responses.length === 0) {
       console.warn("[getCVBookStudentData] No form responses found for form:", formId);
-      return [];
+      return { groups: [], skipped: { total: 0, reasons: [] } };
     }
 
     const bookResponses = await responsesForBook(cvBook, formId, responses);
@@ -231,7 +245,11 @@ export async function getCVBookStudentData(
     // Extract student data from responses
     const studentData: StudentCVData[] = [];
     let skippedCount = 0;
-    const skipReasons: Record<string, number> = {};
+    const skipReasons: Partial<Record<SkipReason, number>> = {};
+    const skip = (reason: SkipReason) => {
+      skipReasons[reason] = (skipReasons[reason] ?? 0) + 1;
+      skippedCount++;
+    };
 
     for (const response of uniqueResponses) {
       const data = response.data || {};
@@ -273,25 +291,21 @@ export async function getCVBookStudentData(
 
       // Skip if required fields are missing
       if (!firstName) {
-        skipReasons['missing_firstName'] = (skipReasons['missing_firstName'] || 0) + 1;
-        skippedCount++;
+        skip("firstName");
         continue;
       }
       if (!lastName) {
-        skipReasons['missing_lastName'] = (skipReasons['missing_lastName'] || 0) + 1;
-        skippedCount++;
+        skip("lastName");
         continue;
       }
       // No email is not a reason to drop a CV: some imported ones (a Litus
       // export) never had one. A form here still asks for it.
       if (!study) {
-        skipReasons['missing_study'] = (skipReasons['missing_study'] || 0) + 1;
-        skippedCount++;
+        skip("study");
         continue;
       }
       if (!cvFileId) {
-        skipReasons['missing_cvFileId'] = (skipReasons['missing_cvFileId'] || 0) + 1;
-        skippedCount++;
+        skip("cvFileId");
         continue;
       }
 
@@ -316,7 +330,7 @@ export async function getCVBookStudentData(
       // Field names only: the values are student PII and must not reach the logs.
       console.warn(
         `[getCVBookStudentData] Skipped ${skippedCount}/${uniqueResponses.length} responses:`,
-        skipReasons
+        Object.fromEntries(Object.entries(skipReasons).map(([reason, n]) => [`missing_${reason}`, n]))
       );
     }
 
@@ -372,8 +386,24 @@ export async function getCVBookStudentData(
       grouped.get(studyKey)!.push(student);
     }
 
+    // The mapped field names behind each reason, primary first: names only.
+    const mappedFields: Record<SkipReason, (string | null | undefined)[]> = {
+      firstName: [cvBook.student_first_name_field, cvBook.student_first_name_field_backup],
+      lastName: [cvBook.student_last_name_field, cvBook.student_last_name_field_backup],
+      study: [cvBook.student_study_field, cvBook.student_study_field_backup],
+      cvFileId: [cvBook.student_cv_field, cvBook.student_cv_field_backup],
+    };
+    const skipped: CVBookSkippedResponses = {
+      total: uniqueResponses.length,
+      reasons: (Object.entries(skipReasons) as [SkipReason, number][]).map(([reason, count]) => ({
+        reason,
+        count,
+        fields: mappedFields[reason].filter((f): f is string => Boolean(f)),
+      })),
+    };
+
     // Convert to array and sort studies alphabetically
-    return Array.from(grouped.entries())
+    const groups = Array.from(grouped.entries())
       .map(([study, students]) => ({
         study,
         students: students.sort((a, b) => {
@@ -383,6 +413,7 @@ export async function getCVBookStudentData(
         }),
       }))
       .sort((a, b) => a.study.localeCompare(b.study));
+    return { groups, skipped };
   } catch (error) {
     console.error("[getCVBookStudentData] Error getting student CV data:", error);
     throw error;
